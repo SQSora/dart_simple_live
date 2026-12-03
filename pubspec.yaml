@@ -1,0 +1,47 @@
+name: simple_live_app
+description: "Simple Live"
+publish_to: 'none'
+version: 26.12.01+261201
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter # 中文本地化
+  simple_live_core:
+    path: packages/simple_live_core # 各直播平台协议与弹幕实现
+    
+  provider: ^6.1.2 # 状态管理
+  extended_image: ^10.1.0 # 图片加载与缓存
+  connectivity_plus: ^7.3.1 # 网络类型判断（移动网络清晰度）
+  hive_ce: ^2.24.0 # 本地 Hive 数据库
+  path_provider: ^2.1.6 # 应用缓存/文档目录
+  hive_ce_flutter: ^2.5.0 # Hive Flutter 初始化
+  media_kit: ^1.2.6 # 播放器内核
+  media_kit_video: ^2.0.1 # 播放器视频渲染
+  media_kit_libs_video: ^1.0.7 # 播放器原生库
+  canvas_danmaku: ^0.2.7 # 弹幕渲染
+  window_manager: ^0.5.2 # 桌面窗口管理与窗口全屏
+  screen_brightness: ^2.1.7 # 直播亮度手势
+  wakelock_plus: ^1.5.2 # 全屏播放屏幕常亮
+  volume_controller: ^3.4.0 # 直播音量手势
+  file_picker: ^10.3.10 # 导入/导出文件选择
+  qr_flutter: ^4.1.0 # 哔哩哔哩扫码登录二维码
+  flutter_inappwebview: ^6.1.5 # 哔哩哔哩 Web 登录
+
+dependency_overrides:
+  dart_quickjs:
+    path: packages/dart_quickjs
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter # widget/单元测试
+  integration_test:
+    sdk: flutter # 设备级集成测试
+  flutter_lints: ^6.0.0 # 静态检查规则
+
+flutter:
+  uses-material-design: true # 使用 Material 图标与字体
