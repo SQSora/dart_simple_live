@@ -1,0 +1,777 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:canvas_danmaku/canvas_danmaku.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:provider/provider.dart';
+import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
+import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
+import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_switch_panel.dart';
+import 'package:simple_live_app/modules/live_room/widgets/quality_line_panel.dart';
+import 'package:simple_live_app/services/live_room_settings_store.dart';
+import 'package:simple_live_app/widgets/toast/app_toast.dart';
+
+class LiveVideoArea extends StatefulWidget {
+  final bool isWindowFullscreen;
+  final bool isSystemFullscreen;
+  final bool supportsWindowFullscreen;
+  final bool showQualityLine;
+  final LiveGesturePlatform? gesturePlatform;
+  final VoidCallback? onToggleWindowFullscreen;
+  final VoidCallback? onToggleFullscreen;
+  final VoidCallback? onExitFullscreen;
+
+  const LiveVideoArea({
+    this.isWindowFullscreen = false,
+    this.isSystemFullscreen = false,
+    this.supportsWindowFullscreen = false,
+    this.showQualityLine = false,
+    this.gesturePlatform,
+    this.onToggleWindowFullscreen,
+    this.onToggleFullscreen,
+    this.onExitFullscreen,
+    super.key,
+  });
+
+  @override
+  State<LiveVideoArea> createState() => _LiveVideoAreaState();
+}
+
+class _LiveVideoAreaState extends State<LiveVideoArea> {
+  bool _controlsVisible = true;
+  Timer? _hideControlsTimer;
+  late final LiveGesturePlatform _gesturePlatform;
+
+  bool _gestureActive = false;
+  bool _gestureIsBrightness = false;
+  double _gestureStartY = 0;
+  double _gestureSpan = 1;
+  double _gestureStartValue = 0.5;
+  double _gestureValue = 0.5;
+  String? _gestureTip;
+  bool _useFallbackBrightness = false;
+  double _brightnessDim = 0;
+  double? _cachedBrightness;
+  double? _cachedVolume;
+
+  bool get _isExpanded =>
+      widget.isWindowFullscreen || widget.isSystemFullscreen;
+
+  bool get _gestureEnabled => _gesturePlatform.supportsVolumeBrightness;
+
+  /// 全屏时视频画面和叠加控件需要避开的系统/挖孔区域。
+  ///
+  /// 黑色背景和弹幕层保持 full-bleed；这里只给视频内容、顶部栏和底部栏使用。
+  EdgeInsets _overlayInsets(BuildContext context) {
+    if (!_isExpanded) {
+      return EdgeInsets.zero;
+    }
+    final mediaQuery = MediaQuery.of(context);
+    return EdgeInsets.fromLTRB(
+      math.max(mediaQuery.padding.left, mediaQuery.viewPadding.left),
+      math.max(mediaQuery.padding.top, mediaQuery.viewPadding.top),
+      math.max(mediaQuery.padding.right, mediaQuery.viewPadding.right),
+      math.max(mediaQuery.padding.bottom, mediaQuery.viewPadding.bottom),
+    );
+  }
+
+  /// 视频底色可能是纯黑或实时画面，主题色过暗时提亮，保证加载圈可见。
+  Color _videoLoadingColor(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final hsl = HSLColor.fromColor(primary);
+    return hsl.lightness >= 0.5 ? primary : hsl.withLightness(0.6).toColor();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _gesturePlatform = widget.gesturePlatform ?? SystemLiveGesturePlatform();
+    if (_gestureEnabled) {
+      unawaited(_loadGestureValues());
+    }
+    _restartHideControlsTimer();
+  }
+
+  Future<void> _loadGestureValues() async {
+    if (!_gestureEnabled) {
+      return;
+    }
+    try {
+      _cachedBrightness = await _gesturePlatform.getBrightness();
+    } catch (_) {
+      // 亮度插件不可用时，首次手势会退回应用内遮罩。
+    }
+    try {
+      _cachedVolume = await _gesturePlatform.getVolume();
+    } catch (_) {
+      // 音量读取失败时保留默认起始值。
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant LiveVideoArea oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isWindowFullscreen != oldWidget.isWindowFullscreen ||
+        widget.isSystemFullscreen != oldWidget.isSystemFullscreen) {
+      _showControls();
+    }
+  }
+
+  @override
+  void dispose() {
+    _hideControlsTimer?.cancel();
+    super.dispose();
+  }
+
+  void _restartHideControlsTimer() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _controlsVisible = false;
+        });
+      }
+    });
+  }
+
+  void _showControls() {
+    if (!mounted) {
+      return;
+    }
+    if (!_controlsVisible) {
+      setState(() {
+        _controlsVisible = true;
+      });
+    }
+    _restartHideControlsTimer();
+  }
+
+  void _hideControls() {
+    _hideControlsTimer?.cancel();
+    if (_controlsVisible) {
+      setState(() {
+        _controlsVisible = false;
+      });
+    }
+  }
+
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideControls();
+    } else {
+      _showControls();
+    }
+  }
+
+  void _toggleWindowFullscreen() {
+    _showControls();
+    widget.onToggleWindowFullscreen?.call();
+  }
+
+  void _toggleSystemFullscreen() {
+    _showControls();
+    if (widget.isSystemFullscreen) {
+      widget.onExitFullscreen?.call();
+    } else {
+      widget.onToggleFullscreen?.call();
+    }
+  }
+
+  void _handleDoubleTap() {
+    if (widget.isSystemFullscreen) {
+      widget.onExitFullscreen?.call();
+      return;
+    }
+    if (widget.supportsWindowFullscreen) {
+      widget.onToggleWindowFullscreen?.call();
+      return;
+    }
+    widget.onToggleFullscreen?.call();
+  }
+
+  void _exitSystemFullscreen() {
+    _showControls();
+    widget.onExitFullscreen?.call();
+  }
+
+  void _startGesture(DragStartDetails details) {
+    if (!_gestureEnabled) {
+      return;
+    }
+    final size = context.size;
+    if (size == null || size.height <= 0 || size.width <= 0) {
+      return;
+    }
+    final local = details.localPosition;
+    if (local.dy < size.height * 0.2 || local.dy > size.height * 0.8) {
+      return;
+    }
+
+    final isBrightness = local.dx < size.width * 0.5;
+    _gestureIsBrightness = isBrightness;
+    _gestureStartY = details.globalPosition.dy;
+    _gestureSpan = size.height * 0.5;
+    if (_gestureSpan < 1) {
+      _gestureSpan = 1;
+    }
+
+    final value = isBrightness
+        ? (_cachedBrightness ?? (1 - _brightnessDim / 0.8))
+        : (_cachedVolume ?? 0.5);
+    _gestureActive = true;
+    _gestureStartValue = value.clamp(0.0, 1.0);
+    _gestureValue = _gestureStartValue;
+    setState(() {
+      _gestureTip = _gestureText(_gestureStartValue);
+    });
+  }
+
+  void _updateGesture(DragUpdateDetails details) {
+    if (!_gestureActive) {
+      return;
+    }
+    final delta = details.globalPosition.dy - _gestureStartY;
+    final raw = (_gestureStartValue - delta / _gestureSpan).clamp(0.0, 1.0);
+    final value = _gestureIsBrightness
+        ? (raw * 100).round() / 100
+        : ((raw * 100) / 5).round() * 5 / 100;
+    if ((value - _gestureValue).abs() < 0.0001) {
+      return;
+    }
+    _gestureValue = value;
+    if (_gestureIsBrightness) {
+      unawaited(_applyBrightness(value));
+    } else {
+      unawaited(_applyVolume(value));
+    }
+    setState(() {
+      _gestureTip = _gestureText(value);
+    });
+  }
+
+  void _endGesture(DragEndDetails details) {
+    _gestureActive = false;
+    if (_gestureTip != null) {
+      setState(() {
+        _gestureTip = null;
+      });
+    }
+  }
+
+  void _cancelGesture() {
+    _gestureActive = false;
+    if (_gestureTip != null) {
+      setState(() {
+        _gestureTip = null;
+      });
+    }
+  }
+
+  Future<void> _applyBrightness(double value) async {
+    _cachedBrightness = value;
+    if (_useFallbackBrightness) {
+      if (mounted) {
+        setState(() {
+          _brightnessDim = (1 - value) * 0.8;
+        });
+      }
+      return;
+    }
+    try {
+      await _gesturePlatform.setBrightness(value);
+    } catch (_) {
+      _useFallbackBrightness = true;
+      if (mounted) {
+        setState(() {
+          _brightnessDim = (1 - value) * 0.8;
+        });
+      }
+    }
+  }
+
+  Future<void> _applyVolume(double value) async {
+    _cachedVolume = value;
+    try {
+      await _gesturePlatform.setVolume(value);
+    } catch (_) {
+      // 插件不可用时保持当前音量，不阻塞手势。
+    }
+  }
+
+  String _gestureText(double value) {
+    final label = _gestureIsBrightness ? "亮度" : "音量";
+    return "$label ${(value * 100).round()}%";
+  }
+
+  Future<void> _openRoomSwitchPanel(
+    BuildContext context,
+    LiveRoomViewModel viewModel,
+  ) async {
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    await showLiveRoomSwitchPanel(context, viewModel);
+    if (mounted) {
+      _showControls();
+    }
+  }
+
+  Future<void> _refresh(
+    BuildContext context,
+    LiveRoomViewModel viewModel,
+  ) async {
+    if (viewModel.isRefreshing) {
+      return;
+    }
+    _showControls();
+    await viewModel.refresh();
+    if (!mounted || !context.mounted) {
+      return;
+    }
+    _showControls();
+    final error = viewModel.error;
+    AppToast.show(context, error ?? "已刷新", overMedia: true);
+  }
+
+  Future<void> _openQualityPanel(
+    BuildContext context,
+    LiveRoomViewModel viewModel,
+  ) async {
+    _showControls();
+    await showQualityPanel(context, viewModel);
+    if (mounted) {
+      _showControls();
+    }
+  }
+
+  Future<void> _openLinePanel(
+    BuildContext context,
+    LiveRoomViewModel viewModel,
+  ) async {
+    _showControls();
+    await showLinePanel(context, viewModel);
+    if (mounted) {
+      _showControls();
+    }
+  }
+
+  Widget _controlButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    double size = 22,
+    AlignmentGeometry? alignment,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: () {
+        _showControls();
+        onPressed();
+      },
+      padding: EdgeInsets.zero,
+      alignment: alignment,
+      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, color: Colors.white, size: size),
+    );
+  }
+
+  Widget _textButton({required String label, required VoidCallback onPressed}) {
+    return TextButton(
+      onPressed: () {
+        _showControls();
+        onPressed();
+      },
+      style: TextButton.styleFrom(
+        foregroundColor: Colors.white,
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.supportsWindowFullscreen ? 3 : 8,
+        ),
+        minimumSize: const Size(0, 30),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        textStyle: const TextStyle(fontSize: 14),
+      ),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+    );
+  }
+
+  Widget _buildTopBar(LiveRoomViewModel viewModel, EdgeInsets safeInsets) {
+    if (!widget.isSystemFullscreen) {
+      return Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: Container(
+          padding: EdgeInsets.fromLTRB(
+            12 + safeInsets.left,
+            8 + safeInsets.top,
+            60 + safeInsets.right,
+            18,
+          ),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black54, Colors.transparent],
+            ),
+          ),
+          child: Text(
+            viewModel.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+          ),
+        ),
+      );
+    }
+
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: Container(
+        padding: EdgeInsets.fromLTRB(
+          4 + safeInsets.left,
+          4 + safeInsets.top,
+          12 + safeInsets.right,
+          18,
+        ),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.black54, Colors.transparent],
+          ),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: "退出全屏",
+              onPressed: _exitSystemFullscreen,
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+            ),
+            Expanded(
+              child: Text(
+                viewModel.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomBar(
+    BuildContext context,
+    LiveRoomViewModel viewModel,
+    EdgeInsets safeInsets,
+  ) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        padding: EdgeInsets.fromLTRB(
+          14 + safeInsets.left,
+          10,
+          14 + safeInsets.right,
+          8 + safeInsets.bottom,
+        ),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.bottomCenter,
+            end: Alignment.topCenter,
+            colors: [Colors.black87, Colors.transparent],
+          ),
+        ),
+        child: Row(
+          children: [
+            _controlButton(
+              icon: viewModel.playing ? Icons.pause : Icons.play_arrow,
+              tooltip: viewModel.playing ? "暂停" : "播放",
+              size: 24,
+              onPressed: viewModel.togglePlaying,
+            ),
+            _controlButton(
+              icon: Icons.refresh,
+              tooltip: "刷新",
+              onPressed: () => _refresh(context, viewModel),
+            ),
+            _controlButton(
+              icon: viewModel.danmakuEnabled
+                  ? Icons.visibility
+                  : Icons.visibility_off,
+              tooltip: "弹幕",
+              onPressed: viewModel.toggleDanmaku,
+            ),
+            const SizedBox(width: 4),
+            ValueListenableBuilder<String>(
+              valueListenable: viewModel.liveDurationNotifier,
+              builder: (context, value, _) {
+                return Text(
+                  value,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                );
+              },
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (_isExpanded || widget.showQualityLine) ...[
+                    Flexible(
+                      child: _textButton(
+                        label: viewModel.quality,
+                        onPressed: () => _openQualityPanel(context, viewModel),
+                      ),
+                    ),
+                    Flexible(
+                      child: _textButton(
+                        label: viewModel.line,
+                        onPressed: () => _openLinePanel(context, viewModel),
+                      ),
+                    ),
+                  ],
+                  if (!_isExpanded && widget.supportsWindowFullscreen)
+                    _controlButton(
+                      icon: Icons.fit_screen_outlined,
+                      tooltip: "窗口全屏",
+                      size: 22,
+                      onPressed: _toggleWindowFullscreen,
+                    ),
+                  if (widget.isWindowFullscreen)
+                    _controlButton(
+                      icon: Icons.fit_screen_rounded,
+                      tooltip: "退出窗口全屏",
+                      size: 20,
+                      onPressed: _toggleWindowFullscreen,
+                    ),
+                  if (widget.isSystemFullscreen)
+                    _controlButton(
+                      icon: Icons.fullscreen_exit,
+                      tooltip: "退出全屏",
+                      size: 24,
+                      onPressed: _exitSystemFullscreen,
+                    ),
+                  if (!widget.isSystemFullscreen)
+                    _controlButton(
+                      icon: Icons.fullscreen,
+                      tooltip: "进入全屏",
+                      size: 24,
+                      onPressed: _toggleSystemFullscreen,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewModel = context.watch<LiveRoomViewModel>();
+    final playback = context.watch<LivePlaybackController>();
+    final settings = context.watch<LiveRoomSettingsStore>();
+    final videoController = playback.videoController;
+    final showVideo = videoController != null && playback.lines.isNotEmpty;
+    final safeInsets = _overlayInsets(context);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(
+          color: Colors.black,
+          child: Padding(
+            padding: safeInsets,
+            child: SizedBox.expand(
+              key: const Key("live_video_content_bounds"),
+              child: !showVideo
+                  ? const SizedBox.shrink()
+                  : Video(
+                      controller: videoController,
+                      fit: settings.videoFit,
+                      aspectRatio: settings.videoAspectRatio,
+                      pauseUponEnteringBackgroundMode: settings.autoPause,
+                      resumeUponEnteringForegroundMode: settings.autoPause,
+                      controls: (_) => const SizedBox.shrink(),
+                      wakelock: false,
+                    ),
+            ),
+          ),
+        ),
+        if (viewModel.danmakuEnabled && showVideo)
+          Positioned.fill(
+            child: Padding(
+              padding: EdgeInsets.only(
+                top: viewModel.danmakuTopMargin.toDouble(),
+                bottom: viewModel.danmakuBottomMargin.toDouble(),
+              ),
+              child: _DanmakuOverlay(viewModel: viewModel),
+            ),
+          ),
+        if (_brightnessDim > 0)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ColoredBox(
+                color: Colors.black.withValues(
+                  alpha: _brightnessDim.clamp(0.0, 0.8),
+                ),
+              ),
+            ),
+          ),
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggleControls,
+            onDoubleTap: _handleDoubleTap,
+            onLongPress: () => _openRoomSwitchPanel(context, viewModel),
+            onVerticalDragStart: _gestureEnabled ? _startGesture : null,
+            onVerticalDragUpdate: _gestureEnabled ? _updateGesture : null,
+            onVerticalDragEnd: _gestureEnabled ? _endGesture : null,
+            onVerticalDragCancel: _gestureEnabled ? _cancelGesture : null,
+          ),
+        ),
+        if (_controlsVisible) _buildTopBar(viewModel, safeInsets),
+        if (viewModel.notLive)
+          const IgnorePointer(
+            child: Center(
+              child: Text(
+                "未开播",
+                style: TextStyle(color: Colors.white, fontSize: 16),
+              ),
+            ),
+          )
+        else if (viewModel.playbackError != null)
+          _PlaybackMessage(
+            message: viewModel.playbackError!,
+            onRetry: viewModel.retryPlayback,
+          )
+        else if (viewModel.error != null)
+          _PlaybackMessage(
+            message: viewModel.error!,
+            onRetry: viewModel.refresh,
+          )
+        else if (playback.loading ||
+            playback.buffering ||
+            (viewModel.loading && !showVideo))
+          IgnorePointer(
+            child: Center(
+              child: SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: _videoLoadingColor(context),
+                ),
+              ),
+            ),
+          ),
+        if (_gestureTip != null)
+          IgnorePointer(
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade900.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _gestureTip!,
+                  style: const TextStyle(color: Colors.white, fontSize: 18),
+                ),
+              ),
+            ),
+          ),
+        if (_controlsVisible) _buildBottomBar(context, viewModel, safeInsets),
+      ],
+    );
+  }
+}
+
+class _DanmakuOverlay extends StatefulWidget {
+  final LiveRoomViewModel viewModel;
+
+  const _DanmakuOverlay({required this.viewModel});
+
+  @override
+  State<_DanmakuOverlay> createState() => _DanmakuOverlayState();
+}
+
+class _DanmakuOverlayState extends State<_DanmakuOverlay> {
+  DanmakuController? _controller;
+
+  void _handleCreated(DanmakuController controller) {
+    _controller = controller;
+    widget.viewModel.initDanmakuController(controller);
+  }
+
+  @override
+  void dispose() {
+    widget.viewModel.detachDanmakuController(_controller);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewModel = widget.viewModel;
+    return DanmakuScreen(
+      createdController: _handleCreated,
+      option: DanmakuOption(
+        fontSize: viewModel.danmakuFontSize,
+        area: viewModel.danmakuArea,
+        duration: viewModel.danmakuDuration,
+        opacity: viewModel.danmakuOpacity,
+        fontWeight: (viewModel.danmakuFontWeight - 1).clamp(0, 8),
+      ),
+    );
+  }
+}
+
+class _PlaybackMessage extends StatelessWidget {
+  final String message;
+  final Future<void> Function() onRetry;
+
+  const _PlaybackMessage({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: onRetry,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white54),
+              ),
+              child: const Text("重试"),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

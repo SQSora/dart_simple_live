@@ -1,0 +1,632 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:simple_live_app/app/sites.dart';
+import 'package:simple_live_app/modules/live_room/data/live_room_repository.dart';
+import 'package:simple_live_app/modules/live_room/display/live_display_platform.dart';
+import 'package:simple_live_app/modules/live_room/display/live_screen_awake_platform.dart';
+import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
+import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
+import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
+import 'package:simple_live_app/modules/live_room/widgets/chat_list.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_switch_panel.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_control_row.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_auto_exit_sheet.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_header.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_info_view.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_settings_tab.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_video_area.dart';
+import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/live_room_settings_store.dart';
+import 'package:simple_live_app/widgets/toast/app_toast.dart';
+import 'package:simple_live_core/simple_live_core.dart';
+
+enum LiveRoomDisplayMode { inline, windowFullscreen, systemFullscreen }
+
+enum _AutoExitAction { exitApp, closeOnce, delay }
+
+class LiveRoomPage extends StatefulWidget {
+  final Site site;
+  final LiveRoomItem room;
+
+  /// 是否记录观看历史和观看次数。
+  /// 测试中关闭，避免模拟异步环境里挂起 Hive 写入。
+  final bool trackVisit;
+
+  /// 测试可注入固定数据源和播放器，避免真实网络与原生解码器。
+  final LiveRoomRepository? repository;
+  final LiveRoomRepository Function(Site site)? repositoryFactory;
+  final LivePlaybackController? playback;
+  final bool autoLoad;
+  final LiveDisplayPlatform? displayPlatform;
+  final LiveGesturePlatform? gesturePlatform;
+  final LiveScreenAwakePlatform? screenAwakePlatform;
+
+  const LiveRoomPage({
+    required this.site,
+    required this.room,
+    this.trackVisit = true,
+    this.repository,
+    this.repositoryFactory,
+    this.playback,
+    this.autoLoad = true,
+    this.displayPlatform,
+    this.gesturePlatform,
+    this.screenAwakePlatform,
+    super.key,
+  });
+
+  @override
+  State<LiveRoomPage> createState() => _LiveRoomPageState();
+}
+
+class _LiveRoomPageState extends State<LiveRoomPage> {
+  late final LiveRoomRepository _repository;
+  late final LivePlaybackController _playback;
+  late final LiveRoomViewModel _viewModel;
+  late final LiveDisplayPlatform _displayPlatform;
+  late final LiveGesturePlatform _gesturePlatform;
+  late final LiveScreenAwakePlatform _screenAwakePlatform;
+  late final bool _ownsPlayback;
+
+  @override
+  void initState() {
+    super.initState();
+    _repository = widget.repository ?? SiteLiveRoomRepository(widget.site);
+    _displayPlatform = widget.displayPlatform ?? SystemLiveDisplayPlatform();
+    _gesturePlatform = widget.gesturePlatform ?? SystemLiveGesturePlatform();
+    _screenAwakePlatform =
+        widget.screenAwakePlatform ?? SystemLiveScreenAwakePlatform();
+    _ownsPlayback = widget.playback == null;
+    _playback =
+        widget.playback ??
+        LivePlaybackController(
+          site: widget.site,
+          roomId: widget.room.roomId,
+          repository: _repository,
+        );
+    _viewModel = LiveRoomViewModel(
+      site: widget.site,
+      room: widget.room,
+      playback: _playback,
+      repository: _repository,
+      repositoryFactory: widget.repositoryFactory,
+      trackVisit: widget.trackVisit,
+      autoLoad: widget.autoLoad,
+      onAutoExitExpired: _handleAutoExitExpired,
+    );
+  }
+
+  Future<void> _handleAutoExitExpired() async {
+    if (!mounted) {
+      return;
+    }
+    final action = await showDialog<_AutoExitAction>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: const Text("定时关闭"),
+            content: const Text("定时关闭已到时。关闭一次只会停止本次直播间的倒计时，不会退出 App。"),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(dialogContext).pop(_AutoExitAction.exitApp);
+                },
+                child: const Text("退出"),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(dialogContext).pop(_AutoExitAction.closeOnce);
+                },
+                child: const Text("关闭一次"),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.of(dialogContext).pop(_AutoExitAction.delay);
+                },
+                child: const Text("延迟"),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted) {
+      return;
+    }
+    switch (action) {
+      case _AutoExitAction.exitApp:
+        exit(0);
+      case _AutoExitAction.closeOnce:
+        _viewModel.closeAutoExitForCurrentRoom();
+        AppToast.show(context, "本次直播间的定时关闭已停止");
+        break;
+      case _AutoExitAction.delay:
+        _viewModel.beginDelay();
+        await showLiveRoomAutoExitSheet(context, _viewModel);
+        break;
+      case null:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    if (_ownsPlayback) {
+      _playback.dispose();
+    }
+    if (_gesturePlatform.supportsVolumeBrightness) {
+      unawaited(_resetGestureBrightness());
+    }
+    super.dispose();
+  }
+
+  Future<void> _resetGestureBrightness() async {
+    try {
+      await _gesturePlatform.resetBrightness();
+    } catch (_) {
+      // 页面已经退出，亮度恢复失败时不再打扰用户。
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider<LiveRoomViewModel>.value(value: _viewModel),
+        ChangeNotifierProvider<LivePlaybackController>.value(value: _playback),
+      ],
+      child: _LiveRoomPageBody(
+        displayPlatform: _displayPlatform,
+        gesturePlatform: _gesturePlatform,
+        screenAwakePlatform: _screenAwakePlatform,
+      ),
+    );
+  }
+}
+
+class _LiveRoomPageBody extends StatefulWidget {
+  final LiveDisplayPlatform displayPlatform;
+  final LiveGesturePlatform gesturePlatform;
+  final LiveScreenAwakePlatform screenAwakePlatform;
+
+  const _LiveRoomPageBody({
+    required this.displayPlatform,
+    required this.gesturePlatform,
+    required this.screenAwakePlatform,
+  });
+
+  @override
+  State<_LiveRoomPageBody> createState() => _LiveRoomPageBodyState();
+}
+
+class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static const String _sidePanelWidthKey = "LiveRoomSidePanelWidth";
+  static const double _defaultSidePanelWidth = 300;
+  static const double _minSidePanelWidth = 240;
+  static const double _maxSidePanelWidth = 480;
+
+  late final TabController _tabController;
+  late final LivePlaybackController _playback;
+  late final LiveScreenAwakePlatform _screenAwakePlatform;
+  double _sidePanelWidth = _defaultSidePanelWidth;
+  LiveRoomDisplayMode _displayMode = LiveRoomDisplayMode.inline;
+  LiveRoomDisplayMode _modeBeforeSystemFullscreen = LiveRoomDisplayMode.inline;
+  LiveFullscreenOrientation? _fullscreenOrientation;
+  bool _appResumed = true;
+  bool _screenAwakeEnabled = false;
+
+  bool get _isExpanded => _displayMode != LiveRoomDisplayMode.inline;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _screenAwakePlatform = widget.screenAwakePlatform;
+    _playback = context.read<LivePlaybackController>();
+    _playback.addListener(_handlePlaybackChanged);
+    _playback.addListener(_syncScreenAwake);
+    WidgetsBinding.instance.addObserver(this);
+    final stored = DBService.instance.settingsBox.get(_sidePanelWidthKey);
+    if (stored is num) {
+      _sidePanelWidth = stored.toDouble().clamp(
+        _minSidePanelWidth,
+        _maxSidePanelWidth,
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final settings = context.read<LiveRoomSettingsStore>();
+      if (settings.autoFullScreen) {
+        unawaited(_enterSystemFullscreen());
+      }
+    });
+  }
+
+  void _saveSidePanelWidth() {
+    unawaited(
+      DBService.instance.settingsBox.put(_sidePanelWidthKey, _sidePanelWidth),
+    );
+  }
+
+  LiveFullscreenOrientation get _currentFullscreenOrientation =>
+      _playback.isVertical
+      ? LiveFullscreenOrientation.sensorPortrait
+      : LiveFullscreenOrientation.sensorLandscape;
+
+  void _handlePlaybackChanged() {
+    if (_displayMode != LiveRoomDisplayMode.systemFullscreen) {
+      return;
+    }
+    final orientation = _currentFullscreenOrientation;
+    if (_fullscreenOrientation == orientation) {
+      return;
+    }
+    _fullscreenOrientation = orientation;
+    unawaited(_applyFullscreenOrientation(orientation));
+  }
+
+  bool get _shouldKeepScreenAwake {
+    if (!_appResumed || !_isExpanded) {
+      return false;
+    }
+    return _playback.hasVideo &&
+        (_playback.playing || _playback.buffering) &&
+        !_playback.notLive &&
+        _playback.error == null;
+  }
+
+  void _syncScreenAwake() {
+    final enable = _shouldKeepScreenAwake;
+    if (_screenAwakeEnabled == enable) {
+      return;
+    }
+    _screenAwakeEnabled = enable;
+    unawaited(
+      enable ? _screenAwakePlatform.enable() : _screenAwakePlatform.disable(),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    _syncScreenAwake();
+  }
+
+  Future<void> _applyFullscreenOrientation(
+    LiveFullscreenOrientation orientation,
+  ) async {
+    try {
+      await widget.displayPlatform.setFullscreenOrientation(orientation);
+    } catch (_) {
+      // 方向更新失败时保留当前方向；退出全屏仍会恢复系统方向。
+    }
+  }
+
+  Widget _buildSidePanelResizeHandle(double maxWidth) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: Tooltip(
+        message: "拖动调整右侧宽度，双击恢复默认",
+        child: GestureDetector(
+          key: const Key("live_room_side_resize_handle"),
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragUpdate: (details) {
+            final next = (_sidePanelWidth - details.delta.dx)
+                .clamp(_minSidePanelWidth, maxWidth)
+                .toDouble();
+            if (next == _sidePanelWidth) {
+              return;
+            }
+            setState(() {
+              _sidePanelWidth = next;
+            });
+          },
+          onHorizontalDragEnd: (_) => _saveSidePanelWidth(),
+          onHorizontalDragCancel: _saveSidePanelWidth,
+          onDoubleTap: () {
+            setState(() {
+              _sidePanelWidth = _defaultSidePanelWidth;
+            });
+            _saveSidePanelWidth();
+          },
+          child: Container(
+            width: 8,
+            color: colorScheme.surface,
+            alignment: Alignment.center,
+            child: Container(
+              width: 1,
+              height: 36,
+              color: colorScheme.outlineVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _playback.removeListener(_handlePlaybackChanged);
+    _playback.removeListener(_syncScreenAwake);
+    unawaited(_screenAwakePlatform.disable());
+    if (_displayMode == LiveRoomDisplayMode.systemFullscreen) {
+      unawaited(widget.displayPlatform.exitSystemFullscreen());
+    }
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  void _enterWindowFullscreen() {
+    if (!mounted ||
+        _displayMode != LiveRoomDisplayMode.inline ||
+        !widget.displayPlatform.supportsWindowFullscreen) {
+      return;
+    }
+    setState(() {
+      _displayMode = LiveRoomDisplayMode.windowFullscreen;
+    });
+    _syncScreenAwake();
+  }
+
+  void _exitWindowFullscreen() {
+    if (!mounted || _displayMode != LiveRoomDisplayMode.windowFullscreen) {
+      return;
+    }
+    setState(() {
+      _displayMode = LiveRoomDisplayMode.inline;
+    });
+    _syncScreenAwake();
+  }
+
+  Future<void> _enterSystemFullscreen() async {
+    if (!mounted || _displayMode == LiveRoomDisplayMode.systemFullscreen) {
+      return;
+    }
+    final previous = _displayMode;
+    final orientation = _currentFullscreenOrientation;
+    _modeBeforeSystemFullscreen = previous;
+    _fullscreenOrientation = orientation;
+    setState(() {
+      _displayMode = LiveRoomDisplayMode.systemFullscreen;
+    });
+    _syncScreenAwake();
+    try {
+      await widget.displayPlatform.enterSystemFullscreen(
+        orientation: orientation,
+      );
+    } catch (_) {
+      if (!mounted || _displayMode != LiveRoomDisplayMode.systemFullscreen) {
+        return;
+      }
+      _fullscreenOrientation = null;
+      setState(() {
+        _displayMode = previous;
+      });
+      _syncScreenAwake();
+    }
+  }
+
+  Future<void> _exitSystemFullscreen() async {
+    if (!mounted || _displayMode != LiveRoomDisplayMode.systemFullscreen) {
+      return;
+    }
+    final previous = _modeBeforeSystemFullscreen;
+    _fullscreenOrientation = null;
+    setState(() {
+      _displayMode = previous;
+    });
+    _syncScreenAwake();
+    try {
+      await widget.displayPlatform.exitSystemFullscreen();
+    } catch (_) {
+      // 页面状态已经恢复；系统 UI 恢复失败时保留当前可用布局。
+    }
+  }
+
+  void _toggleWindowFullscreen() {
+    if (_displayMode == LiveRoomDisplayMode.windowFullscreen) {
+      _exitWindowFullscreen();
+    } else {
+      _enterWindowFullscreen();
+    }
+  }
+
+  void _toggleSystemFullscreen() {
+    if (_displayMode == LiveRoomDisplayMode.systemFullscreen) {
+      unawaited(_exitSystemFullscreen());
+    } else {
+      unawaited(_enterSystemFullscreen());
+    }
+  }
+
+  Widget _buildExpanded() {
+    final isSystemFullscreen =
+        _displayMode == LiveRoomDisplayMode.systemFullscreen;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) {
+          return;
+        }
+        if (isSystemFullscreen) {
+          unawaited(_exitSystemFullscreen());
+        } else {
+          _exitWindowFullscreen();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: LiveVideoArea(
+          isWindowFullscreen: !isSystemFullscreen,
+          isSystemFullscreen: isSystemFullscreen,
+          gesturePlatform: widget.gesturePlatform,
+          supportsWindowFullscreen:
+              widget.displayPlatform.supportsWindowFullscreen,
+          onToggleWindowFullscreen: _toggleWindowFullscreen,
+          onToggleFullscreen: _toggleSystemFullscreen,
+          onExitFullscreen: _exitSystemFullscreen,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewModel = context.read<LiveRoomViewModel>();
+    if (_isExpanded) {
+      return _buildExpanded();
+    }
+
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: SafeArea(
+              bottom: true,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isWide =
+                      constraints.maxWidth >= 900 ||
+                      (constraints.maxWidth >= 700 &&
+                          constraints.maxWidth > constraints.maxHeight);
+                  final maxSidePanelWidth = (constraints.maxWidth - 420)
+                      .clamp(_minSidePanelWidth, _maxSidePanelWidth)
+                      .toDouble();
+                  final sidePanelWidth = _sidePanelWidth
+                      .clamp(_minSidePanelWidth, maxSidePanelWidth)
+                      .toDouble();
+                  void onShowInfo() {
+                    showLiveRoomInfoPanel(context, viewModel);
+                  }
+
+                  return Column(
+                    children: [
+                      LiveRoomHeader(
+                        showLiveStats: isWide,
+                        onShowInfo: onShowInfo,
+                      ),
+                      Expanded(
+                        child: isWide
+                            ? Row(
+                                key: const Key("live_room_wide_layout"),
+                                children: [
+                                  Expanded(
+                                    child: LiveVideoArea(
+                                      showQualityLine: true,
+                                      gesturePlatform: widget.gesturePlatform,
+                                      supportsWindowFullscreen: widget
+                                          .displayPlatform
+                                          .supportsWindowFullscreen,
+                                      onToggleWindowFullscreen:
+                                          _enterWindowFullscreen,
+                                      onToggleFullscreen:
+                                          _toggleSystemFullscreen,
+                                    ),
+                                  ),
+                                  _buildSidePanelResizeHandle(
+                                    maxSidePanelWidth,
+                                  ),
+                                  SizedBox(
+                                    key: const Key("live_room_side_panel"),
+                                    width: sidePanelWidth,
+                                    child: _LiveRoomTabs(
+                                      controller: _tabController,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                key: const Key("live_room_narrow_layout"),
+                                children: [
+                                  AspectRatio(
+                                    aspectRatio: 16 / 9,
+                                    child: LiveVideoArea(
+                                      gesturePlatform: widget.gesturePlatform,
+                                      supportsWindowFullscreen: widget
+                                          .displayPlatform
+                                          .supportsWindowFullscreen,
+                                      onToggleWindowFullscreen:
+                                          _enterWindowFullscreen,
+                                      onToggleFullscreen:
+                                          _toggleSystemFullscreen,
+                                    ),
+                                  ),
+                                  LiveControlRow(onShowInfo: onShowInfo),
+                                  Expanded(
+                                    child: _LiveRoomTabs(
+                                      controller: _tabController,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.paddingOf(context).top,
+            child: ColoredBox(
+              key: const Key("live_room_status_bar_background"),
+              color: Theme.of(context).colorScheme.surface,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveRoomTabs extends StatelessWidget {
+  final TabController controller;
+
+  const _LiveRoomTabs({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final viewModel = context.watch<LiveRoomViewModel>();
+    return Column(
+      children: [
+        TabBar(
+          controller: controller,
+          indicatorSize: TabBarIndicatorSize.tab,
+          labelPadding: EdgeInsets.zero,
+          indicatorWeight: 1,
+          tabs: const [
+            Tab(text: "聊天"),
+            Tab(text: "切换"),
+            Tab(text: "设置"),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: controller,
+            children: [
+              const ChatList(),
+              LiveRoomSwitchPanel(viewModel: viewModel, closeOnSelect: false),
+              const LiveRoomSettingsTab(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
