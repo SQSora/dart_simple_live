@@ -723,8 +723,9 @@ class DouyinSite implements LiveSite {
         'priority': 'u=1, i',
         'referer':
             'https://www.douyin.com/search/${Uri.encodeComponent(keyword)}?type=live',
-        'sec-ch-ua':
-            '"Microsoft Edge";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
+        // 与 UA 对齐：QQBrowser 19.7 / Chromium 116。原来写的是 Edge 125，
+        // 和同一个请求里的 user-agent 自相矛盾。
+        'sec-ch-ua': '"Chromium";v="116", "Not.A/Brand";v="24"',
         'sec-ch-ua-mobile': '?0',
         'sec-ch-ua-platform': '"Windows"',
         'sec-fetch-dest': 'empty',
