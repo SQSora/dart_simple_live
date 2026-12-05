@@ -15,7 +15,10 @@ class DouyinSite implements LiveSite {
   @override
   LiveDanmaku getDanmaku() => DouyinDanmaku();
 
-  /// 使用 QQBrowser User-Agent（参考 DouyinLiveRecorder）
+  /// 使用 QQBrowser User-Agent（参考 DouyinLiveRecorder）。
+  ///
+  /// 请求参数里的 browser_name / browser_version 按 Chrome 116 发送，
+  /// 与 DouyinLiveRecorder 对同一 UA 的取法一致。
   static const String kDefaultUserAgent =
       "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.5845.97 Safari/537.36 Core/1.116.567.400 QQBrowser/19.7.6764.400";
 
@@ -148,8 +151,8 @@ class DouyinSite implements LiveSite {
         "screen_height": "1080",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "QQBrowser",
-        "browser_version": "19.7.6764.400",
+        "browser_name": "Chrome",
+        "browser_version": "116.0.0.0",
         "browser_online": "true",
         "count": '15',
         "offset": ((page - 1) * 15).toString(),
@@ -205,8 +208,8 @@ class DouyinSite implements LiveSite {
         "screen_height": "1080",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "QQBrowser",
-        "browser_version": "19.7.6764.400",
+        "browser_name": "Chrome",
+        "browser_version": "116.0.0.0",
         "browser_online": "true",
         "count": '15',
         "offset": ((page - 1) * 15).toString(),
@@ -508,8 +511,8 @@ class DouyinSite implements LiveSite {
         "language": "zh-CN",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "QQBrowser",
-        "browser_version": "19.7.6764.400",
+        "browser_name": "Chrome",
+        "browser_version": "116.0.0.0",
         "web_rid": webRid,
         "msToken": "",
       },
@@ -677,11 +680,11 @@ class DouyinSite implements LiveSite {
         "screen_height": "1080",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "QQBrowser",
-        "browser_version": "19.7.6764.400",
+        "browser_name": "Chrome",
+        "browser_version": "116.0.0.0",
         "browser_online": "true",
         "engine_name": "Blink",
-        "engine_version": "116.0.5845.97",
+        "engine_version": "116.0.0.0",
         "os_name": "Windows",
         "os_version": "10",
         "cpu_core_num": "12",
@@ -723,9 +726,10 @@ class DouyinSite implements LiveSite {
         'priority': 'u=1, i',
         'referer':
             'https://www.douyin.com/search/${Uri.encodeComponent(keyword)}?type=live',
-        // 与 UA 对齐：QQBrowser 19.7 / Chromium 116。原来写的是 Edge 125，
-        // 和同一个请求里的 user-agent 自相矛盾。
-        'sec-ch-ua': '"Chromium";v="116", "Not.A/Brand";v="24"',
+        // 与 UA 里的 Chromium 116 对齐；Chrome 116 的 GREASE 品牌是
+        // "Not)A;Brand"，原来写的是 Edge 125，和 UA 自相矛盾。
+        'sec-ch-ua':
+            '"Chromium";v="116", "Not)A;Brand";v="24", "Google Chrome";v="116"',
         'sec-ch-ua-mobile': '?0',
         'sec-ch-ua-platform': '"Windows"',
         'sec-fetch-dest': 'empty',
