@@ -10654,8 +10654,9 @@ function getMSSDKSignature(msStub, userAgent) {
       maxStackSize: 64 * 1024,
     );
     final msToken = generateMsToken(107);
-    var params = ('$url&msToken=$msToken').split('?')[1];
-    var query = params.contains("?") ? params.split("?")[1] : params;
+    // url 的 query 部分（含 msToken）。split('?') 之后不可能再含 '?'，
+    // 原来的 contains("?") 分支永远走不到，删掉。
+    var query = ('$url&msToken=$msToken').split('?')[1];
     var jsCode = kABogus;
     flutterJs.eval(jsCode);
     // 执行getABogus函数
