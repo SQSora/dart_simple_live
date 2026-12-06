@@ -74,6 +74,7 @@ void main() {
     required _MiniTestPlayback playback,
     required FakeBackgroundPlaybackPlatform background,
     FakeLiveRoomRepository? repository,
+    FakeLiveDisplayPlatform? displayPlatform,
   }) {
     final fakeRepository = repository ?? FakeLiveRoomRepository(site: site);
     return testApp(
@@ -83,7 +84,7 @@ void main() {
         trackVisit: false,
         repository: fakeRepository,
         playback: playback,
-        displayPlatform: FakeLiveDisplayPlatform(),
+        displayPlatform: displayPlatform ?? FakeLiveDisplayPlatform(),
         gesturePlatform: FakeLiveGesturePlatform(),
         screenAwakePlatform: FakeLiveScreenAwakePlatform(),
         backgroundPlaybackPlatform: background,
@@ -184,10 +185,13 @@ void main() {
 
     expect(find.byKey(const Key("live_mini_page")), findsNothing);
     expect(find.text("聊天"), findsOneWidget);
+    // 平台通道事件晚于生命周期回调时（已回到 resumed）不能再判定成关闭小窗。
+    expect(playback.playing, isTrue);
   });
 
   testWidgets("control bar starts the mini window manually", (tester) async {
-    tester.view.physicalSize = const Size(400, 900);
+    // 竖屏内嵌底栏不显示小窗按钮，横屏才显示。
+    tester.view.physicalSize = const Size(900, 400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -209,10 +213,227 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.picture_in_picture_alt));
+    await tester.tap(
+      find.byIcon(Icons.picture_in_picture_alt_outlined),
+    );
     await tester.pump();
 
     expect(platform.enterCount, 1);
+  });
+
+  testWidgets("mini button shows in portrait, danmaku switch needs landscape", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // 竖屏内嵌：小窗按钮始终显示，弹幕开关只在横屏 / 全屏出现。
+    expect(find.byIcon(Icons.picture_in_picture_alt_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.subtitles_outlined), findsNothing);
+
+    // 横屏内嵌：弹幕开关也出现。
+    tester.view.physicalSize = const Size(900, 400);
+    await tester.pump();
+
+    expect(find.byIcon(Icons.picture_in_picture_alt_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.subtitles_outlined), findsOneWidget);
+  });
+
+  testWidgets("window fullscreen keeps the mini button available", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform(
+      mode: LiveMiniWindowMode.desktopWindow,
+    );
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fit_screen_outlined));
+    await tester.pump();
+
+    expect(find.byIcon(Icons.fit_screen_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.picture_in_picture_alt_outlined), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_outlined));
+    await tester.pump();
+
+    expect(platform.enterCount, 1);
+  });
+
+  testWidgets("system fullscreen keeps the mini button available", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+    expect(find.byIcon(Icons.picture_in_picture_alt_outlined), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_outlined));
+    await tester.pump();
+
+    expect(platform.enterCount, 1);
+  });
+
+  testWidgets("desktop mini window from window fullscreen returns to the room", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform(
+      mode: LiveMiniWindowMode.desktopWindow,
+    );
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // 窗口全屏下点小窗：进入前先退回直播间布局。
+    await tester.tap(find.byIcon(Icons.fit_screen_outlined));
+    await tester.pump();
+    expect(find.byIcon(Icons.fit_screen_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_outlined));
+    await tester.pump();
+    await tester.pump();
+
+    expect(platform.enterCount, 1);
+    expect(find.byKey(const Key("live_mini_page")), findsOneWidget);
+
+    // 关闭小窗后从任务栏恢复：回到直播间页面而不是窗口全屏。
+    await _hoverMiniWindow(tester);
+    await tester.tap(find.byTooltip("关闭"));
+    await tester.pump();
+    platform.completeClose();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key("live_mini_page")), findsNothing);
+    expect(find.widgetWithText(Tab, "聊天"), findsOneWidget);
+    expect(find.byIcon(Icons.fit_screen_rounded), findsNothing);
+  });
+
+  testWidgets("desktop mini window exits system fullscreen first", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform(
+      mode: LiveMiniWindowMode.desktopWindow,
+    );
+    final display = FakeLiveDisplayPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+        displayPlatform: display,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_outlined));
+    await tester.pump();
+    await tester.pump();
+
+    // 进入小窗前先退出系统全屏，避免在全屏窗口上改尺寸。
+    expect(display.exitSystemFullscreenCount, 1);
+    expect(find.byKey(const Key("live_mini_page")), findsOneWidget);
+
+    await _hoverMiniWindow(tester);
+    await tester.tap(find.byTooltip("关闭"));
+    await tester.pump();
+    platform.completeClose();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key("live_mini_page")), findsNothing);
+    expect(find.widgetWithText(Tab, "聊天"), findsOneWidget);
+    expect(find.byIcon(Icons.fullscreen_exit), findsNothing);
   });
 
   testWidgets("closing the mini window in background stops playback", (
@@ -245,14 +466,15 @@ void main() {
     await tester.pump();
     expect(playback.playing, isTrue);
 
+    // 进入画中画只到 inactive；关闭小窗后系统才走到 hidden / paused。
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
 
     platform.emitActive(false);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
 
     expect(playback.playing, isFalse);
   });
@@ -286,15 +508,19 @@ void main() {
     await tester.pump();
     await tester.pump();
 
+    // 进入画中画后先是 inactive，展开回应用会收到 resumed。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.emitActive(false);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    expect(playback.playing, isTrue);
+
+    // 展开判定已消费，之后真正退到后台不能再被当成“关闭小窗”。
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    platform.emitActive(false);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
 
     expect(playback.playing, isTrue);
   });

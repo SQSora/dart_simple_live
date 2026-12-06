@@ -71,9 +71,9 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
 
   bool get _gestureEnabled => _gesturePlatform.supportsVolumeBrightness;
 
-  /// 全屏时视频画面和叠加控件需要避开的系统/挖孔区域。
+  /// 全屏时顶部栏和底部栏需要避开的系统/挖孔区域。
   ///
-  /// 黑色背景和弹幕层保持 full-bleed；这里只给视频内容、顶部栏和底部栏使用。
+  /// 黑色背景和弹幕层保持 full-bleed；这里只给顶部栏和底部栏使用。
   EdgeInsets _overlayInsets(BuildContext context) {
     if (!_isExpanded) {
       return EdgeInsets.zero;
@@ -84,6 +84,19 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
       math.max(mediaQuery.padding.top, mediaQuery.viewPadding.top),
       math.max(mediaQuery.padding.right, mediaQuery.viewPadding.right),
       math.max(mediaQuery.padding.bottom, mediaQuery.viewPadding.bottom),
+    );
+  }
+
+  /// 全屏时视频画面需要避开的系统/挖孔区域。
+  ///
+  /// 取左右、上下两侧的较大值后对称收缩：挖孔通常只在屏幕一侧，按真实
+  /// 内边距收缩会把画面挤到另一侧，看起来没有居中。对称收缩既能让画面
+  /// 落在屏幕正中，也不会被挖孔或系统栏遮挡。
+  EdgeInsets _videoInsets(BuildContext context) {
+    final insets = _overlayInsets(context);
+    return EdgeInsets.symmetric(
+      horizontal: math.max(insets.left, insets.right),
+      vertical: math.max(insets.top, insets.bottom),
     );
   }
 
@@ -368,6 +381,13 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
     }
   }
 
+  /// 底栏图标按钮的统一占位。
+  ///
+  /// 主题的 `materialTapTargetSize` 在 Android 上是 `padded`（可点区域会补到
+  /// 48dp），桌面端是 `shrinkWrap`，如果沿用默认值，同样 `spacing: 6` 下
+  /// 图标的可见间距会差出一倍多。这里显式钉死尺寸和可点区域，两端保持一致。
+  static const double _controlButtonSize = 32;
+
   Widget _controlButton({
     required IconData icon,
     required String tooltip,
@@ -383,8 +403,14 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
       },
       padding: EdgeInsets.zero,
       alignment: alignment,
-      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
-      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(
+        minWidth: _controlButtonSize,
+        minHeight: _controlButtonSize,
+      ),
+      visualDensity: VisualDensity.standard,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       icon: Icon(icon, color: Colors.white, size: size),
     );
   }
@@ -483,6 +509,10 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
     LiveRoomViewModel viewModel,
     EdgeInsets safeInsets,
   ) {
+    final showExtraControls =
+        _isExpanded ||
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+
     return Positioned(
       left: 0,
       right: 0,
@@ -502,6 +532,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
           ),
         ),
         child: Row(
+          spacing: 6,
           children: [
             _controlButton(
               icon: viewModel.playing ? Icons.pause : Icons.play_arrow,
@@ -514,26 +545,36 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
               tooltip: "刷新",
               onPressed: () => _refresh(context, viewModel),
             ),
-            _controlButton(
-              icon: viewModel.danmakuEnabled
-                  ? Icons.visibility
-                  : Icons.visibility_off,
-              tooltip: "弹幕",
-              onPressed: viewModel.toggleDanmaku,
-            ),
-            const SizedBox(width: 4),
             ValueListenableBuilder<String>(
               valueListenable: viewModel.liveDurationNotifier,
               builder: (context, value, _) {
-                return Text(
-                  value,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                // 等宽数字 + 最小宽度：时长逐秒变化时，右侧弹幕开关不会跟着抖动。
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 62),
+                  child: Text(
+                    value,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 );
               },
             ),
-            const SizedBox(width: 8),
+            // 弹幕开关只在横屏或全屏时显示，竖屏内嵌播放区底栏不挤进额外按钮。
+            if (showExtraControls)
+              _controlButton(
+                icon: viewModel.danmakuEnabled
+                    ? Icons.subtitles_outlined
+                    : Icons.subtitles_off_outlined,
+                tooltip: "弹幕",
+                size: 24,
+                onPressed: viewModel.toggleDanmaku,
+              ),
             Expanded(
               child: Row(
+                spacing: 6,
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   if (_isExpanded || widget.showQualityLine) ...[
@@ -550,11 +591,12 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                       ),
                     ),
                   ],
-                  if (!_isExpanded && widget.supportsMiniWindow)
+                  // 小窗按钮不限制方向：竖屏、横屏、全屏都提供手动小窗入口。
+                  if (widget.supportsMiniWindow)
                     _controlButton(
-                      icon: Icons.picture_in_picture_alt,
+                      icon: Icons.picture_in_picture_alt_outlined,
                       tooltip: "小窗播放",
-                      size: 22,
+                      size: 20,
                       onPressed: () => widget.onEnterMiniWindow?.call(),
                     ),
                   if (!_isExpanded && widget.supportsWindowFullscreen)
@@ -602,6 +644,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
     final videoController = playback.videoController;
     final showVideo = videoController != null && playback.lines.isNotEmpty;
     final safeInsets = _overlayInsets(context);
+    final videoInsets = _videoInsets(context);
 
     return Stack(
       fit: StackFit.expand,
@@ -609,7 +652,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
         ColoredBox(
           color: Colors.black,
           child: Padding(
-            padding: safeInsets,
+            padding: videoInsets,
             child: SizedBox.expand(
               key: widget.contentKey ?? const Key("live_video_content_bounds"),
               child: !showVideo
@@ -618,6 +661,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                       controller: videoController,
                       fit: settings.videoFit,
                       aspectRatio: settings.videoAspectRatio,
+                      alignment: Alignment.center,
                       pauseUponEnteringBackgroundMode:
                           !(settings.backgroundPlayback ||
                               widget.miniWindowArmed),

@@ -38,7 +38,7 @@
 - 底部 `NavigationBar` 全局使用磨砂条，配合 `Scaffold.extendBody` 让内容从栏下滚过；底栏 `alwaysHide` 文字，高度 64。主 Tab 和分区列表要把 `MediaQuery.padding.bottom` 计入底部 padding。
 - 主题设置页的“磨砂效果”开关（`ThemeSettingsStore.frostedBarsKey`，默认开启）控制 AppBar / 底栏效果，关闭后回退实色背景。
 - “设置”页顶部直接切换深色模式；“主题设置”页负责主题色、底部导航顺序和平台顺序，不再有独立的“主页设置”入口。
-- 播放器中心加载圈用 `colorScheme.primary`，极暗主题色会自动提亮到 HSL 0.6；底部控制栏左侧保持原尺寸，右侧文字按钮字号 14、高 30，水平 padding 手机 8 / 桌面 3，保证左右间距对称。
+- 播放器中心加载圈用 `colorScheme.primary`，极暗主题色会自动提亮到 HSL 0.6；底部控制栏左侧保持原尺寸，右侧文字按钮字号 14、高 30，水平 padding 手机 8 / 桌面 3，保证左右间距对称。底栏图标按钮统一由 `_controlButtonSize`（当前 32）固定占位，`VisualDensity.standard` + `style.tapTargetSize: shrinkWrap`：Android 主题默认是 `padded`（可点区域补到 48dp），桌面是 `shrinkWrap`，不钉死会让同一组图标的可见间距差出一倍。
 - 关注卡片与热门 / 分区卡同构：主标题直播间标题，副标题主播名，封面左下角平台角标，右上角直播状态；观看次数不在卡片上显示，长按卡片打开通用操作抽屉。
 - 键盘 / 遥控器焦点框统一由 `lib/widgets/app_focus_indicator.dart` 的 `AppFocusIndicator` 在 `MaterialApp.builder` 顶层绘制，页面内不要再单独实现焦点框；焦点框只在键盘 / 遥控器操作时显示，鼠标和触摸不显示。
 - 首页底部导航和横屏侧栏通过分组 `FocusNode` 支持菜单键（`contextMenu`）和多任务键（`appSwitch`）直接聚焦当前标签；Tab 遍历保持 Flutter 默认阅读顺序，不覆盖 Tab 快捷键。
@@ -83,10 +83,10 @@
 ### 画面与弹幕
 
 - 直播间内嵌页面没有 AppBar；状态栏区域用 `colorScheme.surface` 的纯色背景补齐到 `padding.top`，与 `LiveRoomHeader` 一致。Android 在 `MainActivity` 关闭状态栏对比度遮罩，避免透明状态栏上出现系统浅色 scrim。
-- 全屏时黑色背景和弹幕保持 full-bleed；视频画面与顶部 / 底部控制栏避开系统安全区和挖孔。Android 通过 `NormalTheme` 的 `windowLayoutInDisplayCutoutMode=shortEdges` 允许画面绘制到挖孔区，弹幕按原有边距显示、不额外避让挖孔。
+- 全屏时黑色背景和弹幕保持 full-bleed；视频画面与顶部 / 底部控制栏避开系统安全区和挖孔。视频画面按左右、上下两侧的较大值对称收缩，保证画面落在屏幕正中，不会因为单侧挖孔或底部导航条而偏移。Android 通过 `NormalTheme` 的 `windowLayoutInDisplayCutoutMode=shortEdges` 允许画面绘制到挖孔区，弹幕按原有边距显示、不额外避让挖孔。
 - `canvas_danmaku` 只在 `paused` 暂停、不会在 `resumed` 恢复；`LiveRoomViewModel` 监听应用生命周期并在 `resumed` 调 `resume()`。
 - `_stopDanmaku()` 只清空弹幕、停止旧连接，不置空 `DanmakuController`；`_DanmakuOverlay` 卸载时通过 `detachDanmakuController` 解除引用，避免对已销毁的 controller 调用 `updateOption`。
-- 弹幕设置包括字号、透明度、速度、显示区域、字体粗细、上下边距和关键词屏蔽（支持 `/正则/`）。
+- 弹幕设置包括字号、透明度、速度、显示区域、字体粗细、上下边距和关键词屏蔽（支持 `/正则/`）。总开关就是“弹幕设置”里的“默认开关”；弹幕图标开关只在横屏或全屏的底栏显示，位于直播时长右侧，图标用 `Icons.speaker_notes_outlined` / `Icons.speaker_notes_off_outlined`（字号 20）。直播时长用等宽数字（`FontFeature.tabularFigures`）并预留最小宽度，数字变化时右侧图标不会跟着移动；内嵌播放区的小窗按钮用 `Icons.picture_in_picture_alt_outlined`，和全屏按钮视觉重量一致。
 - 斗鱼播放地址带 `expire`，`LivePlaybackController` 会在过期前自动重新拉取；失败时先重试、再换线、最后重新拉房间详情。
 
 ### 定时关闭
@@ -106,13 +106,14 @@
 
 - `LiveRoomSettingsStore.pipOnBackground`（键 `LiveRoomPipOnBackground`，默认关）控制切到后台自动进入小窗；`pipShowDanmaku`（键 `LiveRoomPipShowDanmaku`，默认开）控制小窗内的弹幕。
 - 形态按平台区分：Android 使用系统 PiP（`supportsPictureInPicture` + `MainActivity` 的 `simple_live/mini_window` 通道）；桌面使用 `window_manager` 缩小为置顶迷你窗口；iOS 暂不支持，设置项隐藏。桌面按需求只保留手动入口。
-- 设置入口有两处：我的 → 直播间设置，以及直播间“设置”Tab 的“小窗播放”分组；播放器控制栏另有手动小窗按钮（全屏中不显示）。
+- 设置入口有两处：我的 → 直播间设置，以及直播间“设置”Tab 的“小窗播放”分组；播放器控制栏另有手动小窗按钮，竖屏、横屏、全屏都显示。
 - 自动进入条件：设置开启、已有视频、非未开播 / 无错误、不在窗口 / 系统全屏，并且当前不在小窗中。Android 12+ 用 `setAutoEnterEnabled`，低版本在 `onUserLeaveHint` 兜底。
 - Android `PictureInPictureParams` 使用直播流的 16:9 / 9:16 和视频区域 `sourceRectHint`，不添加自定义播放 / 暂停 action；小窗的关闭按钮由系统画中画提供，不能隐藏。
-- 关闭小窗（系统 X）视为停止：暂停播放并停止 `PlaybackService`；展开小窗回应用则继续播放。小窗期间锁屏不算关闭，仍按“后台继续播放”工作。
+- 关闭小窗（系统 X）视为停止：暂停播放并停止 `PlaybackService`；展开小窗回应用则继续播放。判定靠画中画退出后的生命周期事件：画中画内部是 `inactive`，展开会回到 `resumed`，关闭会走到 `hidden` / `paused`；不要用固定延时猜，平台通道事件可能比生命周期晚到，此时 `lifecycleState` 已是 `resumed`，按展开处理。小窗期间锁屏不算关闭，仍按“后台继续播放”工作。
 - 进入小窗后页面只渲染 `LiveMiniView`（视频 + 可选弹幕），弹幕字号与上下边距按窗口宽度缩放；`LiveVideoArea` 的 `pauseUponEnteringBackgroundMode` 同时参考 `miniWindowArmed`，避免进小窗时被 media_kit 暂停。
 - 桌面迷你窗隐藏标题栏并置顶，拖动窗口用 `windowManager.startDragging`；鼠标进入窗口后才显示工具条，按钮为“播放/暂停、重新加载、放大、关闭”，按钮间距 10。“放大”恢复原窗口大小并把页面带回前台；“重新加载”调用 `LiveRoomViewModel.refresh()`。
 - 桌面“关闭”只最小化窗口并保持小窗布局，等 `WindowListener.onWindowRestore` 触发后再恢复原尺寸、标题栏和置顶状态，最后通知页面切回内嵌布局。不要最小化后立刻 `setSize`：Windows 不会更新最小化窗口的恢复位置，任务栏恢复后会回到小窗尺寸导致页面错乱。
+- 桌面端从窗口 / 系统全屏点小窗时，先退出全屏布局（系统全屏还要 `windowManager.setFullScreen(false)`）再缩小窗口，避免在全屏窗口上改尺寸和标题栏导致还原后样式错乱；退出小窗后统一回到直播间内嵌页面，不回到全屏。`DesktopMiniWindowPlatform.enter()` 也会兜底退出残留的系统全屏。
 - 测试通过 `LiveRoomPage(miniWindowPlatform:)` 注入 `FakeLiveMiniWindowPlatform`。
 
 ## 数据与持久化

@@ -35,8 +35,7 @@ class LiveRoomSettingsTab extends StatelessWidget {
           const LiveSettingsSectionHeader("小窗播放"),
           if (isSystemPipTarget) ...[
             LiveSettingsSwitchTile(
-              title: "切到后台打开小窗",
-              subtitle: "按 Home 或切到其他应用时缩小为悬浮窗，继续看画面",
+              title: "切到后台使用小窗播放",
               value: settings.pipOnBackground,
               onChanged: settings.setPipOnBackground,
             ),
@@ -44,7 +43,6 @@ class LiveRoomSettingsTab extends StatelessWidget {
           ],
           LiveSettingsSwitchTile(
             title: "小窗显示弹幕",
-            subtitle: "小窗画面中继续显示弹幕，字号自动缩小",
             value: settings.pipShowDanmaku,
             onChanged: settings.setPipShowDanmaku,
           ),

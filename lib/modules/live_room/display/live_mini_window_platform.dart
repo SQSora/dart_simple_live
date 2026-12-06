@@ -39,9 +39,6 @@ abstract interface class LiveMiniWindowPlatform {
   /// 进入小窗的状态变化（true 表示小窗已显示）。
   Stream<bool> get activeChanges;
 
-  /// 小窗内发出的控制命令：`play`、`pause`、`close`。
-  Stream<String> get commands;
-
   /// 预置“切到后台自动进入小窗”。桌面端只保留手动按钮，传入后忽略。
   Future<void> setAutoEnter({
     required bool enabled,
@@ -81,23 +78,14 @@ class SystemLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
   );
 
   final StreamController<bool> _active = StreamController.broadcast();
-  final StreamController<String> _commands = StreamController.broadcast();
 
   SystemLiveMiniWindowPlatform() {
     _channel.setMethodCallHandler((call) async {
-      switch (call.method) {
-        case "activeChanged":
-          final active = call.arguments;
-          if (active is bool) {
-            _active.add(active);
-          }
-          break;
-        case "command":
-          final command = call.arguments;
-          if (command is String) {
-            _commands.add(command);
-          }
-          break;
+      if (call.method == "activeChanged") {
+        final active = call.arguments;
+        if (active is bool) {
+          _active.add(active);
+        }
       }
       return null;
     });
@@ -108,9 +96,6 @@ class SystemLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
 
   @override
   Stream<bool> get activeChanges => _active.stream;
-
-  @override
-  Stream<String> get commands => _commands.stream;
 
   @override
   Future<bool> isSupported() async {
@@ -168,7 +153,6 @@ class SystemLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
   void dispose() {
     _channel.setMethodCallHandler(null);
     _active.close();
-    _commands.close();
   }
 
   Map<String, double>? _rectToMap(Rect? rect) {
@@ -202,9 +186,9 @@ class DesktopMiniWindowPlatform
   }
 
   final StreamController<bool> _active = StreamController.broadcast();
-  final StreamController<String> _commands = StreamController.broadcast();
 
   bool _entered = false;
+  bool _entering = false;
   bool _closePending = false;
   Size? _savedSize;
   Offset? _savedPosition;
@@ -217,9 +201,6 @@ class DesktopMiniWindowPlatform
 
   @override
   Stream<bool> get activeChanges => _active.stream;
-
-  @override
-  Stream<String> get commands => _commands.stream;
 
   @override
   Future<bool> isSupported() async => isDesktopMiniWindowTarget;
@@ -235,33 +216,46 @@ class DesktopMiniWindowPlatform
 
   @override
   Future<void> enter({required double aspectRatio, Rect? sourceRect}) async {
-    if (_entered || _closePending) {
+    // _entering 防止重复进入：连点小窗按钮时第二次会把已经缩小的窗口
+    // 当成“原始尺寸”保存下来，退出小窗后就恢复不回去了。
+    if (_entered || _entering || _closePending) {
       return;
     }
-    _savedSize = await windowManager.getSize();
-    _savedPosition = await windowManager.getPosition();
-    _savedAlwaysOnTop = await windowManager.isAlwaysOnTop();
-    _savedResizable = await windowManager.isResizable();
-    _savedMaximized = await windowManager.isMaximized();
-    if (_savedMaximized) {
-      await _safe(() => windowManager.unmaximize());
+    _entering = true;
+    try {
+      // 退出小窗后统一回到直播间页面：如果此刻窗口还在系统全屏，
+      // 先退出再保存尺寸，否则存下的是全屏尺寸，还原时窗口大小会异常。
+      if (await _safeRead(windowManager.isFullScreen) ?? false) {
+        await _safe(() => windowManager.setFullScreen(false));
+      }
+      _savedSize = await _safeRead(windowManager.getSize);
+      _savedPosition = await _safeRead(windowManager.getPosition);
+      _savedAlwaysOnTop = await _safeRead(windowManager.isAlwaysOnTop);
+      _savedResizable = await _safeRead(windowManager.isResizable);
+      _savedMaximized =
+          await _safeRead(windowManager.isMaximized) ?? false;
+      if (_savedMaximized) {
+        await _safe(() => windowManager.unmaximize());
+      }
+
+      final size = aspectRatio < 1 ? _portraitSize : _landscapeSize;
+      await _safe(
+        () => windowManager.setTitleBarStyle(
+          TitleBarStyle.hidden,
+          windowButtonVisibility: false,
+        ),
+      );
+      await _safe(() => windowManager.setResizable(false));
+      await _safe(() => windowManager.setAlwaysOnTop(true));
+      await _safe(() => windowManager.setSize(size));
+      // 窗口缩到屏幕左上角附近，避免缩在屏幕外。
+      await _safe(() => windowManager.setPosition(const Offset(120, 120)));
+
+      _entered = true;
+      _emitActive(true);
+    } finally {
+      _entering = false;
     }
-
-    final size = aspectRatio < 1 ? _portraitSize : _landscapeSize;
-    await _safe(
-      () => windowManager.setTitleBarStyle(
-        TitleBarStyle.hidden,
-        windowButtonVisibility: false,
-      ),
-    );
-    await _safe(() => windowManager.setResizable(false));
-    await _safe(() => windowManager.setAlwaysOnTop(true));
-    await _safe(() => windowManager.setSize(size));
-    // 窗口缩到屏幕左上角附近，避免缩在屏幕外。
-    await _safe(() => windowManager.setPosition(const Offset(120, 120)));
-
-    _entered = true;
-    _emitActive(true);
   }
 
   @override
@@ -349,12 +343,12 @@ class DesktopMiniWindowPlatform
   void dispose() {
     windowManager.removeListener(this);
     _closePending = false;
+    _entering = false;
     if (_entered) {
       _entered = false;
       unawaited(_restoreWindow());
     }
     _active.close();
-    _commands.close();
   }
 
   Future<void> _safe(Future<void> Function() action) async {
@@ -362,6 +356,16 @@ class DesktopMiniWindowPlatform
       await action();
     } catch (error) {
       debugPrint("MiniWindow window action failed: $error");
+    }
+  }
+
+  /// 读取窗口状态失败时返回 null，调用方按“没有保存值”处理。
+  Future<T?> _safeRead<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } catch (error) {
+      debugPrint("MiniWindow window read failed: $error");
+      return null;
     }
   }
 }
@@ -375,9 +379,6 @@ class UnsupportedLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
 
   @override
   Stream<bool> get activeChanges => const Stream.empty();
-
-  @override
-  Stream<String> get commands => const Stream.empty();
 
   @override
   Future<bool> isSupported() async => false;

@@ -289,11 +289,12 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   late final LiveMiniWindowPlatform _miniWindowPlatform;
   final GlobalKey _videoContentKey = GlobalKey();
   StreamSubscription<bool>? _miniActiveSubscription;
-  StreamSubscription<String>? _miniCommandSubscription;
-  Timer? _miniCloseTimer;
   bool _miniActive = false;
   bool _miniSupported = false;
   bool _miniAutoEnter = false;
+
+  /// 已退出系统画中画，等待下一次生命周期事件判断是展开还是关闭。
+  bool _miniExitPending = false;
   String? _miniSignature;
   double _sidePanelWidth = _defaultSidePanelWidth;
   LiveRoomDisplayMode _displayMode = LiveRoomDisplayMode.inline;
@@ -321,9 +322,6 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
         widget.miniWindowPlatform ?? createLiveMiniWindowPlatform();
     _miniActiveSubscription = _miniWindowPlatform.activeChanges.listen(
       _handleMiniActiveChanged,
-    );
-    _miniCommandSubscription = _miniWindowPlatform.commands.listen(
-      _handleMiniCommand,
     );
     unawaited(_initMiniWindowSupport());
     WidgetsBinding.instance.addObserver(this);
@@ -407,13 +405,27 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   }
 
   Future<void> _enterMiniWindow() async {
-    if (!_miniSupported || _miniActive || _isExpanded || !_playback.hasVideo) {
+    if (!_miniSupported || _miniActive || !_playback.hasVideo) {
       return;
+    }
+    if (_miniWindowPlatform.mode == LiveMiniWindowMode.desktopWindow) {
+      // 桌面端小窗结束后统一回到直播间页面：进入前先退出窗口 / 系统全屏布局，
+      // 避免在全屏窗口上改尺寸和标题栏，还原后布局对不上。
+      await _leaveFullscreenForMiniWindow();
     }
     await _miniWindowPlatform.enter(
       aspectRatio: _miniAspectRatio,
       sourceRect: _videoSourceRect(),
     );
+  }
+
+  Future<void> _leaveFullscreenForMiniWindow() async {
+    if (_displayMode == LiveRoomDisplayMode.systemFullscreen) {
+      await _exitSystemFullscreen();
+    }
+    if (_displayMode == LiveRoomDisplayMode.windowFullscreen) {
+      _exitWindowFullscreen();
+    }
   }
 
   Future<void> _exitMiniWindow({required bool stopPlayback}) async {
@@ -439,7 +451,6 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     if (!mounted) {
       return;
     }
-    _miniCloseTimer?.cancel();
     if (active == _miniActive) {
       return;
     }
@@ -447,6 +458,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       _miniActive = active;
     });
     if (active) {
+      _miniExitPending = false;
       _viewModel.resumeDanmakuIfEnabled();
       return;
     }
@@ -454,17 +466,16 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     if (_miniWindowPlatform.mode != LiveMiniWindowMode.systemPip) {
       return;
     }
-    // 系统画中画退出后可能是“展开回应用”，也可能是“关闭小窗”。
-    // 只有留在后台时才停止播放与常驻通知。
-    _miniCloseTimer = Timer(const Duration(milliseconds: 400), () {
-      if (!mounted) {
-        return;
-      }
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        return;
-      }
-      unawaited(_stopForMiniClose());
-    });
+    // 系统画中画退出后可能是“展开回应用”，也可能是“关闭小窗”：
+    // 进入画中画只触发 onPause（Flutter 为 inactive），展开会跟着 onResume，
+    // 关闭则走到 onStop（hidden / paused）。这里交给下一次生命周期事件判定，
+    // 不再靠固定延时猜测。
+    // 平台通道事件比生命周期回调晚到时，展开已经回到 resumed，直接判定展开。
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _miniExitPending = false;
+      return;
+    }
+    _miniExitPending = true;
   }
 
   Future<void> _stopForMiniClose() async {
@@ -472,24 +483,6 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       _playback.togglePlay();
     }
     await widget.backgroundPlayback.pauseForAutoExit();
-  }
-
-  void _handleMiniCommand(String command) {
-    switch (command) {
-      case "play":
-        if (!_playback.playing && !_playback.notLive) {
-          _playback.togglePlay();
-        }
-        break;
-      case "pause":
-        if (_playback.playing) {
-          _playback.togglePlay();
-        }
-        break;
-      case "close":
-        unawaited(_closeMiniWindow());
-        break;
-    }
   }
 
   double get _miniDanmakuScale {
@@ -545,7 +538,14 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
     if (_appResumed) {
-      _miniCloseTimer?.cancel();
+      // 展开回应用：画中画结束后回到前台，继续播放。
+      _miniExitPending = false;
+    } else if (_miniExitPending &&
+        (state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
+      // 关闭小窗：画中画结束后进了后台，停止播放与常驻通知。
+      _miniExitPending = false;
+      unawaited(_stopForMiniClose());
     }
     _syncScreenAwake();
     _syncMiniWindow();
@@ -607,17 +607,14 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _miniCloseTimer?.cancel();
-    _miniCloseTimer = null;
+    _miniExitPending = false;
     _playback.removeListener(_handlePlaybackChanged);
     _playback.removeListener(_syncScreenAwake);
     _playback.removeListener(_syncMiniWindow);
     _viewModel.removeListener(_syncMiniWindow);
     _liveSettings.removeListener(_syncMiniWindow);
     unawaited(_miniActiveSubscription?.cancel());
-    unawaited(_miniCommandSubscription?.cancel());
     _miniActiveSubscription = null;
-    _miniCommandSubscription = null;
     _miniWindowPlatform.dispose();
     unawaited(_screenAwakePlatform.disable());
     if (_displayMode == LiveRoomDisplayMode.systemFullscreen) {
@@ -738,6 +735,8 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
           gesturePlatform: widget.gesturePlatform,
           supportsWindowFullscreen:
               widget.displayPlatform.supportsWindowFullscreen,
+          supportsMiniWindow: _miniSupported,
+          onEnterMiniWindow: _enterMiniWindow,
           onToggleWindowFullscreen: _toggleWindowFullscreen,
           onToggleFullscreen: _toggleSystemFullscreen,
           onExitFullscreen: _exitSystemFullscreen,

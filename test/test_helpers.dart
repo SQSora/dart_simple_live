@@ -340,7 +340,6 @@ class FakeLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
   @override
   final LiveMiniWindowMode mode;
   final StreamController<bool> _active = StreamController.broadcast();
-  final StreamController<String> _commands = StreamController.broadcast();
 
   int enterCount = 0;
   int exitCount = 0;
@@ -353,9 +352,6 @@ class FakeLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
 
   @override
   Stream<bool> get activeChanges => _active.stream;
-
-  @override
-  Stream<String> get commands => _commands.stream;
 
   @override
   Future<bool> isSupported() async => supported;
@@ -376,11 +372,17 @@ class FakeLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
     enterCount += 1;
     this.aspectRatio = aspectRatio;
     this.sourceRect = sourceRect;
+    if (!_active.isClosed) {
+      _active.add(true);
+    }
   }
 
   @override
   Future<void> exit() async {
     exitCount += 1;
+    if (!_active.isClosed) {
+      _active.add(false);
+    }
   }
 
   @override
@@ -405,14 +407,9 @@ class FakeLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
     _active.add(active);
   }
 
-  void emitCommand(String command) {
-    _commands.add(command);
-  }
-
   @override
   void dispose() {
     disposed = true;
     _active.close();
-    _commands.close();
   }
 }

@@ -235,7 +235,7 @@ void main() {
     expect(find.text("硬件解码"), findsOneWidget);
     expect(find.text("后台继续播放"), findsOneWidget);
     expect(find.text("小窗播放"), findsOneWidget);
-    expect(find.text("切到后台打开小窗"), findsOneWidget);
+    expect(find.text("切到后台使用小窗播放"), findsOneWidget);
     expect(find.text("小窗显示弹幕"), findsOneWidget);
     expect(find.text("使用 HTTPS 链接"), findsOneWidget);
     expect(find.text("画面尺寸"), findsOneWidget);

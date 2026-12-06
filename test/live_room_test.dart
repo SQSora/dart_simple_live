@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -12,6 +13,7 @@ import 'package:simple_live_app/modules/live_room/widgets/chat_list.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_control_row.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_header.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_video_area.dart';
+import 'package:simple_live_app/services/danmaku_settings_store.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
@@ -364,6 +366,38 @@ void main() {
 
     expect(find.byIcon(Icons.fit_screen_outlined), findsNothing);
     expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+    // 弹幕开关只在横屏或全屏显示，竖屏内嵌播放区不出现。
+    expect(find.byIcon(Icons.subtitles_outlined), findsNothing);
+  });
+
+  testWidgets('bottom bar icon boxes are identical on Android and desktop', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    Future<Size> refreshBoxOn(TargetPlatform platform) async {
+      debugDefaultTargetPlatformOverride = platform;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(buildLiveRoomPage());
+      await tester.pump();
+      return tester.getSize(find.widgetWithIcon(IconButton, Icons.refresh));
+    }
+
+    final android = await refreshBoxOn(TargetPlatform.android);
+    final desktop = await refreshBoxOn(TargetPlatform.windows);
+
+    // 调试变量必须在测试体结束前复位，否则框架会断言失败。
+    debugDefaultTargetPlatformOverride = null;
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // 主题的 materialTapTargetSize 在 Android 是 padded（48dp），桌面是
+    // shrinkWrap；底栏显式钉死占位后两端应该完全一样。具体尺寸属于设计调整，
+    // 这里只断言跨平台一致、按钮是正方形，并且不再是 Android 的 48dp 补白。
+    expect(desktop, android);
+    expect(android.width, android.height);
+    expect(android.width, isNot(48));
   });
 
   testWidgets('fullscreen shows all controls and back exits fullscreen', (
@@ -490,10 +524,46 @@ void main() {
       );
 
       expect(area, const Rect.fromLTRB(0, 0, 900, 600));
-      expect(content, const Rect.fromLTRB(44, 44, 856, 579));
+      // 左右、上下取较大值后对称收缩，避免画面被单侧内边距挤偏。
+      expect(content, const Rect.fromLTRB(44, 44, 856, 556));
+      expect(content.center, area.center);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('fullscreen video stays centered with a single side cutout', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    // 横屏时挖孔只在屏幕一侧，底部导航条也只在下方。
+    tester.view.padding = const FakeViewPadding(left: 60, bottom: 48);
+    tester.view.viewPadding = const FakeViewPadding(left: 60, bottom: 48);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      buildLiveRoomPage(
+        displayPlatform: FakeLiveDisplayPlatform(
+          supportsWindowFullscreen: false,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final area = tester.getRect(find.byType(LiveVideoArea));
+    final content = tester.getRect(
+      find.byKey(const Key("live_video_content_bounds")),
+    );
+
+    expect(area, const Rect.fromLTRB(0, 0, 900, 600));
+    expect(content, const Rect.fromLTRB(60, 48, 840, 552));
+    expect(content.center, area.center);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('long quality label is not truncated in fullscreen', (
     tester,
@@ -936,6 +1006,43 @@ void main() {
     expect(find.text("默认开关"), findsOneWidget);
     expect(find.text("显示区域"), findsOneWidget);
     expect(find.text("滚动速度"), findsOneWidget);
+  });
+
+  testWidgets('fullscreen puts the danmaku switch right of the live time', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      buildLiveRoomPage(
+        displayPlatform: FakeLiveDisplayPlatform(
+          supportsWindowFullscreen: false,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 全屏复用同一个图标开关，只是挪到直播时长右侧。
+    final time = tester.getRect(find.text("直播中"));
+    final toggle = find.byIcon(Icons.subtitles_outlined);
+    expect(toggle, findsOneWidget);
+    expect(tester.getRect(toggle).left, greaterThanOrEqualTo(time.right));
+
+    await tester.runAsync(() async {
+      await tester.tap(toggle);
+      await DBService.instance.settingsBox.flush();
+    });
+    await tester.pump();
+
+    expect(find.byIcon(Icons.subtitles_off_outlined), findsOneWidget);
+    expect(DanmakuSettingsStore.instance.enabled, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('danmaku settings stay expanded for the current room', (
