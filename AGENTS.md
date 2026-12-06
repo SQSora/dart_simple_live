@@ -89,6 +89,19 @@
 - 弹幕设置包括字号、透明度、速度、显示区域、字体粗细、上下边距和关键词屏蔽（支持 `/正则/`）。
 - 斗鱼播放地址带 `expire`，`LivePlaybackController` 会在过期前自动重新拉取；失败时先重试、再换线、最后重新拉房间详情。
 
+### 定时关闭
+
+- 倒计时到点后 `LiveRoomAutoExitDialog` 提供“退出 / 关闭一次 / 延迟”，30 秒无操作默认按“退出”处理；倒计时同时参考墙钟，应用挂起恢复后会立即超时。
+- “退出”先暂停播放、关闭屏幕常亮并 flush Hive，再走平台关闭：桌面 `window_manager`、Android `SystemNavigator.pop`、iOS 保留 `exit(0)`；不要直接 `exit(0)`。
+- “关闭一次”只停止当前直播间的倒计时，全局定时关闭仍对之后进入的直播间生效；测试通过 `LiveRoomPage(exitApp:)` 注入退出回调。
+
+### 后台播放
+
+- `LiveRoomSettingsStore.backgroundPlayback`（键 `LiveRoomBackgroundPlayback`）默认开启；关闭后由 media_kit 在进入后台时暂停，开启时由 `BackgroundPlaybackController` 启动 Android `PlaybackService`。
+- `PlaybackService` 使用 `mediaPlayback` 前台服务 + `MediaSession` + `playing/paused` 常驻通知 + partial wake lock；暂停时保留服务，退出直播间、任务被划掉或自动关播到期时停止。
+- 通知权限（Android 13+）不可用时不要启动前台服务，提示用户去系统设置授权；测试通过 `LiveRoomPage(backgroundPlaybackPlatform:)` 注入 fake。
+- 不在 `PlaybackService` 里持有播放器；播放仍在 Flutter 侧 media_kit。划掉最近任务后不保证继续播放。
+
 ## 数据与持久化
 
 ### Hive
@@ -111,7 +124,7 @@
 | `ThemeSettingsStore` | `AppThemeColor`、`AppThemeMode`、`FrostedBars` |
 | `HomeSettingsStore` | `HomeTabOrder`、`PlatformOrder` |
 | `FollowService` | `FollowSortMode`、`FollowStatusConcurrency`、`FollowShowReplay` |
-| `LiveRoomSettingsStore` | `LiveRoomHardwareDecode`、`LiveRoomCompatibilityMode`、`LiveRoomAutoPause`、`LiveRoomForceHttps`、`LiveRoomScaleMode`、`LiveRoomAutoFullScreen`、`LiveRoomQualityLevel`、`LiveRoomQualityLevelCellular`、`LiveRoomChatTextSize`、`LiveRoomChatTextGap`、`LiveRoomChatBubbleStyle`、`LiveRoomShieldKeywords` |
+| `LiveRoomSettingsStore` | `LiveRoomHardwareDecode`、`LiveRoomCompatibilityMode`、`LiveRoomBackgroundPlayback`、`LiveRoomForceHttps`、`LiveRoomScaleMode`、`LiveRoomAutoFullScreen`、`LiveRoomQualityLevel`、`LiveRoomQualityLevelCellular`、`LiveRoomChatTextSize`、`LiveRoomChatTextGap`、`LiveRoomChatBubbleStyle`、`LiveRoomShieldKeywords` |
 | `DanmakuSettingsStore` | `DanmuEnable`、`DanmuArea`、`DanmuOpacity`、`DanmuSize`、`DanmuFontWeight`、`DanmuSpeed`、`DanmuTopMargin`、`DanmuBottomMargin` |
 | `AutoExitSettingsStore` | `AutoExitEnable`、`AutoExitDuration`、`RoomAutoExitDuration`（1～1439 分钟） |
 | 其他 | `LiveRoomSidePanelWidth`、`BilibiliCookie`、`DouyinCookie` |

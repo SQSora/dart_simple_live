@@ -176,6 +176,7 @@ void main() {
       await DBService.instance.settingsBox.flush();
     });
 
+    var exited = false;
     final site = Sites.allSites["bilibili"]!;
     final repository = FakeLiveRoomRepository(site: site);
     final playback = LivePlaybackController(
@@ -198,22 +199,142 @@ void main() {
           playback: playback,
           trackVisit: false,
           autoLoad: false,
+          screenAwakePlatform: FakeLiveScreenAwakePlatform(),
+          exitApp: () async {
+            exited = true;
+          },
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 61));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text("关闭一次"), findsOneWidget);
     expect(find.text("退出"), findsOneWidget);
     expect(find.text("延迟"), findsOneWidget);
+    expect(find.textContaining("后将自动退出"), findsOneWidget);
 
     await tester.tap(find.text("关闭一次"));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text("本次直播间的定时关闭已停止"), findsOneWidget);
+    expect(exited, isFalse);
     await tester.pump(const Duration(seconds: 3));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    playback.dispose();
+  });
+
+  testWidgets("expired auto exit dialog exits when user does nothing", (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await AutoExitSettingsStore.instance.setEnabled(true);
+      await AutoExitSettingsStore.instance.setDurationMinutes(1);
+      await DBService.instance.settingsBox.flush();
+    });
+
+    var exited = false;
+    final site = Sites.allSites["bilibili"]!;
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = LivePlaybackController(
+      site: site,
+      roomId: "test_room",
+      repository: repository,
+      createPlayer: false,
+    );
+    await tester.pumpWidget(
+      testApp(
+        LiveRoomPage(
+          site: site,
+          room: LiveRoomItem(
+            roomId: "test_room",
+            title: "测试直播间",
+            cover: "",
+            userName: "测试主播",
+          ),
+          repository: repository,
+          playback: playback,
+          trackVisit: false,
+          autoLoad: false,
+          screenAwakePlatform: FakeLiveScreenAwakePlatform(),
+          exitApp: () async {
+            exited = true;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.textContaining("秒后将自动退出"), findsOneWidget);
+    await tester.pump(const Duration(seconds: 29));
+    expect(exited, isFalse);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(exited, isTrue);
+    expect(find.text("关闭一次"), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    playback.dispose();
+  });
+
+  testWidgets("expired auto exit dialog exits through the exit button", (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await AutoExitSettingsStore.instance.setEnabled(true);
+      await AutoExitSettingsStore.instance.setDurationMinutes(1);
+      await DBService.instance.settingsBox.flush();
+    });
+
+    var exited = false;
+    final site = Sites.allSites["bilibili"]!;
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = LivePlaybackController(
+      site: site,
+      roomId: "test_room",
+      repository: repository,
+      createPlayer: false,
+    );
+    await tester.pumpWidget(
+      testApp(
+        LiveRoomPage(
+          site: site,
+          room: LiveRoomItem(
+            roomId: "test_room",
+            title: "测试直播间",
+            cover: "",
+            userName: "测试主播",
+          ),
+          repository: repository,
+          playback: playback,
+          trackVisit: false,
+          autoLoad: false,
+          screenAwakePlatform: FakeLiveScreenAwakePlatform(),
+          exitApp: () async {
+            exited = true;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text("退出"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(exited, isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     playback.dispose();

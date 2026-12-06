@@ -51,10 +51,10 @@ class LiveRoomSettingsPage extends StatelessWidget {
             ],
             const LiveSettingsDivider(),
             LiveSettingsSwitchTile(
-              title: "进入后台自动暂停",
-              subtitle: "切到后台时暂停播放，返回后继续",
-              value: store.autoPause,
-              onChanged: store.setAutoPause,
+              title: "后台继续播放",
+              subtitle: "切到后台或锁屏时继续播放音频",
+              value: store.backgroundPlayback,
+              onChanged: store.setBackgroundPlayback,
             ),
             const LiveSettingsDivider(),
             LiveSettingsSwitchTile(

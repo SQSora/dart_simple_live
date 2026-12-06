@@ -14,13 +14,12 @@ class LiveRoomSettingsStore extends ChangeNotifier {
 
   static const String hardwareDecodeKey = "LiveRoomHardwareDecode";
   static const String compatibilityModeKey = "LiveRoomCompatibilityMode";
-  static const String autoPauseKey = "LiveRoomAutoPause";
+  static const String backgroundPlaybackKey = "LiveRoomBackgroundPlayback";
   static const String forceHttpsKey = "LiveRoomForceHttps";
   static const String scaleModeKey = "LiveRoomScaleMode";
   static const String autoFullScreenKey = "LiveRoomAutoFullScreen";
   static const String qualityLevelKey = "LiveRoomQualityLevel";
-  static const String qualityLevelCellularKey =
-      "LiveRoomQualityLevelCellular";
+  static const String qualityLevelCellularKey = "LiveRoomQualityLevelCellular";
   static const String chatTextSizeKey = "LiveRoomChatTextSize";
   static const String chatTextGapKey = "LiveRoomChatTextGap";
   static const String chatBubbleStyleKey = "LiveRoomChatBubbleStyle";
@@ -30,7 +29,7 @@ class LiveRoomSettingsStore extends ChangeNotifier {
 
   bool _hardwareDecode = true;
   bool _compatibilityMode = false;
-  bool _autoPause = false;
+  bool _backgroundPlayback = true;
   bool _forceHttps = false;
   int _scaleMode = 0;
   bool _autoFullScreen = false;
@@ -44,7 +43,7 @@ class LiveRoomSettingsStore extends ChangeNotifier {
 
   bool get hardwareDecode => _hardwareDecode;
   bool get compatibilityMode => _compatibilityMode;
-  bool get autoPause => _autoPause;
+  bool get backgroundPlayback => _backgroundPlayback;
   bool get forceHttps => _forceHttps;
   int get scaleMode => _scaleMode;
   bool get autoFullScreen => _autoFullScreen;
@@ -75,15 +74,12 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     _box = box;
     _hardwareDecode = _readBool(hardwareDecodeKey, true);
     _compatibilityMode = _readBool(compatibilityModeKey, false);
-    _autoPause = _readBool(autoPauseKey, false);
+    _backgroundPlayback = _readBool(backgroundPlaybackKey, true);
     _forceHttps = _readBool(forceHttpsKey, false);
     _scaleMode = _readInt(scaleModeKey, 0).clamp(0, 4);
     _autoFullScreen = _readBool(autoFullScreenKey, false);
     _qualityLevel = _readInt(qualityLevelKey, 1).clamp(0, 2);
-    _qualityLevelCellular = _readInt(
-      qualityLevelCellularKey,
-      1,
-    ).clamp(0, 2);
+    _qualityLevelCellular = _readInt(qualityLevelCellularKey, 1).clamp(0, 2);
     _chatTextSize = _readDouble(chatTextSizeKey, 14).clamp(8, 36).toDouble();
     _chatTextGap = _readDouble(chatTextGapKey, 4).clamp(0, 12).toDouble();
     _chatBubbleStyle = _readBool(chatBubbleStyleKey, true);
@@ -95,7 +91,7 @@ class LiveRoomSettingsStore extends ChangeNotifier {
   Future<void> reset() async {
     _hardwareDecode = true;
     _compatibilityMode = false;
-    _autoPause = false;
+    _backgroundPlayback = true;
     _forceHttps = false;
     _scaleMode = 0;
     _autoFullScreen = false;
@@ -128,12 +124,12 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setAutoPause(bool value) {
-    if (_autoPause == value) {
+  void setBackgroundPlayback(bool value) {
+    if (_backgroundPlayback == value) {
       return;
     }
-    _autoPause = value;
-    _put(autoPauseKey, value);
+    _backgroundPlayback = value;
+    _put(backgroundPlaybackKey, value);
     notifyListeners();
   }
 
@@ -268,7 +264,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     }
     try {
       final results = await Connectivity().checkConnectivity();
-      final hasWifi = results.contains(ConnectivityResult.wifi) ||
+      final hasWifi =
+          results.contains(ConnectivityResult.wifi) ||
           results.contains(ConnectivityResult.ethernet);
       final hasMobile = results.contains(ConnectivityResult.mobile);
       if (hasMobile && !hasWifi) {
@@ -358,7 +355,7 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     }
     await box.delete(hardwareDecodeKey);
     await box.delete(compatibilityModeKey);
-    await box.delete(autoPauseKey);
+    await box.delete(backgroundPlaybackKey);
     await box.delete(forceHttpsKey);
     await box.delete(scaleModeKey);
     await box.delete(autoFullScreenKey);

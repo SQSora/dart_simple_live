@@ -29,7 +29,7 @@ class AppConfigPackage {
     AutoExitSettingsStore.roomDurationKey,
     LiveRoomSettingsStore.hardwareDecodeKey,
     LiveRoomSettingsStore.compatibilityModeKey,
-    LiveRoomSettingsStore.autoPauseKey,
+    LiveRoomSettingsStore.backgroundPlaybackKey,
     LiveRoomSettingsStore.forceHttpsKey,
     LiveRoomSettingsStore.scaleModeKey,
     LiveRoomSettingsStore.autoFullScreenKey,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'package:simple_live_app/modules/live_room/data/live_room_repository.dart
 import 'package:simple_live_app/modules/live_room/display/live_display_platform.dart';
 import 'package:simple_live_app/modules/live_room/display/live_screen_awake_platform.dart';
 import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
+import 'package:simple_live_app/services/background_playback_platform.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/auto_exit_settings_store.dart';
 import 'package:simple_live_app/services/danmaku_settings_store.dart';
@@ -259,5 +261,70 @@ class FakeLiveGesturePlatform implements LiveGesturePlatform {
   Future<void> setVolume(double value) async {
     volume = value;
     volumeSetCount += 1;
+  }
+}
+
+class FakeBackgroundPlaybackPlatform implements BackgroundPlaybackPlatform {
+  final StreamController<String> _commands = StreamController.broadcast();
+
+  bool notificationGranted = true;
+  int startCount = 0;
+  int updateCount = 0;
+  int stopCount = 0;
+  int openSettingsCount = 0;
+  String? lastTitle;
+  String? lastSubtitle;
+  bool? lastPlaying;
+
+  @override
+  Stream<String> get commands => _commands.stream;
+
+  @override
+  Future<bool> requestNotificationPermission() async => notificationGranted;
+
+  @override
+  Future<bool> isNotificationPermissionGranted() async => notificationGranted;
+
+  @override
+  Future<void> openNotificationSettings() async {
+    openSettingsCount += 1;
+  }
+
+  @override
+  Future<void> start({
+    required String title,
+    required String subtitle,
+    required bool isPlaying,
+  }) async {
+    startCount += 1;
+    lastTitle = title;
+    lastSubtitle = subtitle;
+    lastPlaying = isPlaying;
+  }
+
+  @override
+  Future<void> update({
+    required String title,
+    required String subtitle,
+    required bool isPlaying,
+  }) async {
+    updateCount += 1;
+    lastTitle = title;
+    lastSubtitle = subtitle;
+    lastPlaying = isPlaying;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount += 1;
+  }
+
+  void emitCommand(String command) {
+    _commands.add(command);
+  }
+
+  @override
+  void dispose() {
+    _commands.close();
   }
 }

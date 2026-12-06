@@ -1,31 +1,32 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:simple_live_app/app/app_exit.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/modules/live_room/data/live_room_repository.dart';
 import 'package:simple_live_app/modules/live_room/display/live_display_platform.dart';
 import 'package:simple_live_app/modules/live_room/display/live_screen_awake_platform.dart';
 import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
+import 'package:simple_live_app/modules/live_room/background_playback_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
 import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
 import 'package:simple_live_app/modules/live_room/widgets/chat_list.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_switch_panel.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_control_row.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_room_auto_exit_dialog.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_auto_exit_sheet.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_header.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_info_view.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_settings_tab.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_video_area.dart';
+import 'package:simple_live_app/services/background_playback_platform.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
 import 'package:simple_live_app/widgets/toast/app_toast.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 enum LiveRoomDisplayMode { inline, windowFullscreen, systemFullscreen }
-
-enum _AutoExitAction { exitApp, closeOnce, delay }
 
 class LiveRoomPage extends StatefulWidget {
   final Site site;
@@ -43,6 +44,10 @@ class LiveRoomPage extends StatefulWidget {
   final LiveDisplayPlatform? displayPlatform;
   final LiveGesturePlatform? gesturePlatform;
   final LiveScreenAwakePlatform? screenAwakePlatform;
+  final BackgroundPlaybackPlatform? backgroundPlaybackPlatform;
+
+  /// 测试可注入退出行为，避免真正结束进程。
+  final Future<void> Function()? exitApp;
 
   const LiveRoomPage({
     required this.site,
@@ -55,6 +60,8 @@ class LiveRoomPage extends StatefulWidget {
     this.displayPlatform,
     this.gesturePlatform,
     this.screenAwakePlatform,
+    this.backgroundPlaybackPlatform,
+    this.exitApp,
     super.key,
   });
 
@@ -66,6 +73,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> {
   late final LiveRoomRepository _repository;
   late final LivePlaybackController _playback;
   late final LiveRoomViewModel _viewModel;
+  late final BackgroundPlaybackController _backgroundPlayback;
   late final LiveDisplayPlatform _displayPlatform;
   late final LiveGesturePlatform _gesturePlatform;
   late final LiveScreenAwakePlatform _screenAwakePlatform;
@@ -97,66 +105,116 @@ class _LiveRoomPageState extends State<LiveRoomPage> {
       autoLoad: widget.autoLoad,
       onAutoExitExpired: _handleAutoExitExpired,
     );
+    _backgroundPlayback = BackgroundPlaybackController(
+      playback: _playback,
+      viewModel: _viewModel,
+      settings: LiveRoomSettingsStore.instance,
+      platform:
+          widget.backgroundPlaybackPlatform ??
+          SystemBackgroundPlaybackPlatform(),
+      onNotificationPermissionDenied: _handleNotificationPermissionDenied,
+    );
+  }
+
+  void _handleNotificationPermissionDenied() {
+    if (!mounted) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (dialogContext) {
+            return AlertDialog(
+              title: const Text("需要通知权限"),
+              content: const Text("后台继续播放需要常驻媒体通知，请允许 Simple Live 发送通知。"),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text("取消"),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    Navigator.of(dialogContext).pop();
+                    unawaited(_backgroundPlayback.openNotificationSettings());
+                  },
+                  child: const Text("去设置"),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    });
   }
 
   Future<void> _handleAutoExitExpired() async {
     if (!mounted) {
       return;
     }
-    final action = await showDialog<_AutoExitAction>(
+    final resumePlayback = await _backgroundPlayback.pauseForAutoExit();
+    if (!mounted) {
+      return;
+    }
+    final action = await showDialog<LiveRoomAutoExitAction>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) {
-        return PopScope(
-          canPop: false,
-          child: AlertDialog(
-            title: const Text("定时关闭"),
-            content: const Text("定时关闭已到时。关闭一次只会停止本次直播间的倒计时，不会退出 App。"),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop(_AutoExitAction.exitApp);
-                },
-                child: const Text("退出"),
-              ),
-              TextButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop(_AutoExitAction.closeOnce);
-                },
-                child: const Text("关闭一次"),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop(_AutoExitAction.delay);
-                },
-                child: const Text("延迟"),
-              ),
-            ],
-          ),
-        );
-      },
+      builder: (_) => const LiveRoomAutoExitDialog(),
     );
     if (!mounted) {
       return;
     }
     switch (action) {
-      case _AutoExitAction.exitApp:
-        exit(0);
-      case _AutoExitAction.closeOnce:
+      case LiveRoomAutoExitAction.exitApp:
+        await _exitAppGracefully();
+        break;
+      case LiveRoomAutoExitAction.closeOnce:
         _viewModel.closeAutoExitForCurrentRoom();
+        await _backgroundPlayback.resumeAfterAutoExit(resumePlayback);
+        if (!mounted) {
+          return;
+        }
         AppToast.show(context, "本次直播间的定时关闭已停止");
         break;
-      case _AutoExitAction.delay:
+      case LiveRoomAutoExitAction.delay:
         _viewModel.beginDelay();
+        await _backgroundPlayback.resumeAfterAutoExit(resumePlayback);
+        if (!mounted) {
+          return;
+        }
         await showLiveRoomAutoExitSheet(context, _viewModel);
         break;
       case null:
+        // 弹窗被外部移除时同样按默认行为退出，避免卡在 00:00:00。
+        await _exitAppGracefully();
         break;
     }
   }
 
+  Future<void> _exitAppGracefully() async {
+    await _backgroundPlayback.pauseForAutoExit();
+    try {
+      final player = _playback.player;
+      if (player != null) {
+        await player.pause().timeout(const Duration(seconds: 1));
+      }
+    } catch (_) {
+      // 播放器已经销毁或暂停超时时直接继续退出。
+    }
+    try {
+      await _screenAwakePlatform.disable().timeout(const Duration(seconds: 1));
+    } catch (_) {
+      // 常亮关闭失败或超时不影响退出。
+    }
+    await (widget.exitApp ?? exitApplication)();
+  }
+
   @override
   void dispose() {
+    _backgroundPlayback.dispose();
     _viewModel.dispose();
     if (_ownsPlayback) {
       _playback.dispose();

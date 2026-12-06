@@ -603,8 +603,10 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                       controller: videoController,
                       fit: settings.videoFit,
                       aspectRatio: settings.videoAspectRatio,
-                      pauseUponEnteringBackgroundMode: settings.autoPause,
-                      resumeUponEnteringForegroundMode: settings.autoPause,
+                      pauseUponEnteringBackgroundMode:
+                          !settings.backgroundPlayback,
+                      resumeUponEnteringForegroundMode:
+                          !settings.backgroundPlayback,
                       controls: (_) => const SizedBox.shrink(),
                       wakelock: false,
                     ),

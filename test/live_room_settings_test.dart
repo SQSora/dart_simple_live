@@ -30,7 +30,7 @@ void main() {
     expect(store.chatBubbleStyle, isTrue);
     store.setHardwareDecode(false);
     store.setCompatibilityMode(true);
-    store.setAutoPause(true);
+    store.setBackgroundPlayback(false);
     store.setForceHttps(true);
     store.setScaleMode(3);
     store.setAutoFullScreen(true);
@@ -46,7 +46,7 @@ void main() {
     await store.init(DBService.instance.settingsBox);
     expect(store.hardwareDecode, isFalse);
     expect(store.compatibilityMode, isTrue);
-    expect(store.autoPause, isTrue);
+    expect(store.backgroundPlayback, isFalse);
     expect(store.forceHttps, isTrue);
     expect(store.scaleMode, 3);
     expect(store.autoFullScreen, isTrue);
@@ -60,6 +60,7 @@ void main() {
     await store.reset();
     expect(store.hardwareDecode, isTrue);
     expect(store.compatibilityMode, isFalse);
+    expect(store.backgroundPlayback, isTrue);
     expect(store.scaleMode, 0);
     expect(store.qualityLevel, 1);
     expect(store.chatTextSize, 14);
@@ -226,7 +227,7 @@ void main() {
 
     expect(find.text("播放器"), findsOneWidget);
     expect(find.text("硬件解码"), findsOneWidget);
-    expect(find.text("进入后台自动暂停"), findsOneWidget);
+    expect(find.text("后台继续播放"), findsOneWidget);
     expect(find.text("使用 HTTPS 链接"), findsOneWidget);
     expect(find.text("画面尺寸"), findsOneWidget);
     expect(find.text("进入直播间自动全屏"), findsOneWidget);

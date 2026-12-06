@@ -25,7 +25,7 @@ void main() {
 
   testWidgets('bilibili room 6 reaches playing state', (tester) async {
     await pumpApp(tester);
-    LiveRoomSettingsStore.instance.setAutoPause(true);
+    LiveRoomSettingsStore.instance.setBackgroundPlayback(false);
     final site = Sites.allSites["bilibili"]!;
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,

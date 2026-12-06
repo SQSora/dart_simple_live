@@ -225,10 +225,10 @@ void main() {
       expect(find.text("兼容模式"), findsNothing);
     }
 
-    await toggleSwitch(tester, "进入后台自动暂停");
+    await toggleSwitch(tester, "后台继续播放");
     await toggleSwitch(tester, "使用 HTTPS 链接");
     await toggleSwitch(tester, "进入直播间自动全屏");
-    expect(store.autoPause, isTrue);
+    expect(store.backgroundPlayback, isFalse);
     expect(store.forceHttps, isTrue);
     expect(store.autoFullScreen, isTrue);
 
@@ -300,7 +300,7 @@ void main() {
     if (Platform.isAndroid) {
       expect(box.get(LiveRoomSettingsStore.compatibilityModeKey), isFalse);
     }
-    expect(box.get(LiveRoomSettingsStore.autoPauseKey), isTrue);
+    expect(box.get(LiveRoomSettingsStore.backgroundPlaybackKey), isFalse);
     expect(box.get(LiveRoomSettingsStore.forceHttpsKey), isTrue);
     expect(box.get(LiveRoomSettingsStore.scaleModeKey), 3);
     expect(box.get(LiveRoomSettingsStore.autoFullScreenKey), isTrue);

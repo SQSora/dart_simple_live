@@ -170,4 +170,14 @@ class DBService {
   Future<void> clearHistory() async {
     await historyBox.clear();
   }
+
+  /// 退出应用前等待所有 box 落盘，避免丢失最后一次写入。
+  Future<void> flush() async {
+    await Future.wait([
+      followBox.flush(),
+      tagBox.flush(),
+      historyBox.flush(),
+      settingsBox.flush(),
+    ]);
+  }
 }
