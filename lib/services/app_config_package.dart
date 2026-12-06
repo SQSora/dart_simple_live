@@ -30,6 +30,8 @@ class AppConfigPackage {
     LiveRoomSettingsStore.hardwareDecodeKey,
     LiveRoomSettingsStore.compatibilityModeKey,
     LiveRoomSettingsStore.backgroundPlaybackKey,
+    LiveRoomSettingsStore.pipOnBackgroundKey,
+    LiveRoomSettingsStore.pipShowDanmakuKey,
     LiveRoomSettingsStore.forceHttpsKey,
     LiveRoomSettingsStore.scaleModeKey,
     LiveRoomSettingsStore.autoFullScreenKey,

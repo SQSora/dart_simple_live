@@ -15,6 +15,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
   static const String hardwareDecodeKey = "LiveRoomHardwareDecode";
   static const String compatibilityModeKey = "LiveRoomCompatibilityMode";
   static const String backgroundPlaybackKey = "LiveRoomBackgroundPlayback";
+  static const String pipOnBackgroundKey = "LiveRoomPipOnBackground";
+  static const String pipShowDanmakuKey = "LiveRoomPipShowDanmaku";
   static const String forceHttpsKey = "LiveRoomForceHttps";
   static const String scaleModeKey = "LiveRoomScaleMode";
   static const String autoFullScreenKey = "LiveRoomAutoFullScreen";
@@ -30,6 +32,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
   bool _hardwareDecode = true;
   bool _compatibilityMode = false;
   bool _backgroundPlayback = true;
+  bool _pipOnBackground = false;
+  bool _pipShowDanmaku = true;
   bool _forceHttps = false;
   int _scaleMode = 0;
   bool _autoFullScreen = false;
@@ -44,6 +48,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
   bool get hardwareDecode => _hardwareDecode;
   bool get compatibilityMode => _compatibilityMode;
   bool get backgroundPlayback => _backgroundPlayback;
+  bool get pipOnBackground => _pipOnBackground;
+  bool get pipShowDanmaku => _pipShowDanmaku;
   bool get forceHttps => _forceHttps;
   int get scaleMode => _scaleMode;
   bool get autoFullScreen => _autoFullScreen;
@@ -75,6 +81,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     _hardwareDecode = _readBool(hardwareDecodeKey, true);
     _compatibilityMode = _readBool(compatibilityModeKey, false);
     _backgroundPlayback = _readBool(backgroundPlaybackKey, true);
+    _pipOnBackground = _readBool(pipOnBackgroundKey, false);
+    _pipShowDanmaku = _readBool(pipShowDanmakuKey, true);
     _forceHttps = _readBool(forceHttpsKey, false);
     _scaleMode = _readInt(scaleModeKey, 0).clamp(0, 4);
     _autoFullScreen = _readBool(autoFullScreenKey, false);
@@ -92,6 +100,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     _hardwareDecode = true;
     _compatibilityMode = false;
     _backgroundPlayback = true;
+    _pipOnBackground = false;
+    _pipShowDanmaku = true;
     _forceHttps = false;
     _scaleMode = 0;
     _autoFullScreen = false;
@@ -130,6 +140,24 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     }
     _backgroundPlayback = value;
     _put(backgroundPlaybackKey, value);
+    notifyListeners();
+  }
+
+  void setPipOnBackground(bool value) {
+    if (_pipOnBackground == value) {
+      return;
+    }
+    _pipOnBackground = value;
+    _put(pipOnBackgroundKey, value);
+    notifyListeners();
+  }
+
+  void setPipShowDanmaku(bool value) {
+    if (_pipShowDanmaku == value) {
+      return;
+    }
+    _pipShowDanmaku = value;
+    _put(pipShowDanmakuKey, value);
     notifyListeners();
   }
 
@@ -356,6 +384,8 @@ class LiveRoomSettingsStore extends ChangeNotifier {
     await box.delete(hardwareDecodeKey);
     await box.delete(compatibilityModeKey);
     await box.delete(backgroundPlaybackKey);
+    await box.delete(pipOnBackgroundKey);
+    await box.delete(pipShowDanmakuKey);
     await box.delete(forceHttpsKey);
     await box.delete(scaleModeKey);
     await box.delete(autoFullScreenKey);

@@ -87,6 +87,9 @@ class LiveRoomViewModel extends ChangeNotifier
   @override
   bool danmakuEnabled = true;
 
+  /// 直播间“设置”Tab 里弹幕配置的展开状态，随当前直播间保持。
+  bool danmakuSettingsExpanded = false;
+
   @override
   double danmakuArea = 0.8;
 
@@ -558,6 +561,18 @@ class LiveRoomViewModel extends ChangeNotifier
 
   void togglePlaying() {
     playback.togglePlay();
+  }
+
+  void toggleDanmakuSettingsExpanded() {
+    danmakuSettingsExpanded = !danmakuSettingsExpanded;
+    _notify();
+  }
+
+  /// 小窗或后台恢复时，canvas_danmaku 需要显式恢复滚动。
+  void resumeDanmakuIfEnabled() {
+    if (danmakuEnabled) {
+      _danmakuController?.resume();
+    }
   }
 
   @override

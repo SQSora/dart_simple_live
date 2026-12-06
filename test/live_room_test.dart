@@ -580,10 +580,14 @@ void main() {
     await tester.pump();
     expect(awake.enabled, isTrue);
 
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
     expect(awake.enabled, isFalse);
 
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(awake.enabled, isTrue);
@@ -932,6 +936,38 @@ void main() {
     expect(find.text("默认开关"), findsOneWidget);
     expect(find.text("显示区域"), findsOneWidget);
     expect(find.text("滚动速度"), findsOneWidget);
+  });
+
+  testWidgets('danmaku settings stay expanded for the current room', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(buildLiveRoomPage());
+    await tester.pump();
+
+    await tester.tap(find.widgetWithText(Tab, "设置"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.text("弹幕设置"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text("显示区域"), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(Tab, "聊天"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text("显示区域"), findsNothing);
+
+    await tester.tap(find.widgetWithText(Tab, "设置"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text("显示区域"), findsOneWidget);
   });
 
   testWidgets('quality panel opens from control row', (tester) async {

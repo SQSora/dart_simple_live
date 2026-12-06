@@ -13,6 +13,7 @@ import 'package:simple_live_app/app/navigation.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/modules/live_room/data/live_room_repository.dart';
 import 'package:simple_live_app/modules/live_room/display/live_display_platform.dart';
+import 'package:simple_live_app/modules/live_room/display/live_mini_window_platform.dart';
 import 'package:simple_live_app/modules/live_room/display/live_screen_awake_platform.dart';
 import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
 import 'package:simple_live_app/services/background_playback_platform.dart';
@@ -325,6 +326,93 @@ class FakeBackgroundPlaybackPlatform implements BackgroundPlaybackPlatform {
 
   @override
   void dispose() {
+    _commands.close();
+  }
+}
+
+class FakeLiveMiniWindowPlatform implements LiveMiniWindowPlatform {
+  FakeLiveMiniWindowPlatform({
+    this.supported = true,
+    this.mode = LiveMiniWindowMode.systemPip,
+  });
+
+  final bool supported;
+  @override
+  final LiveMiniWindowMode mode;
+  final StreamController<bool> _active = StreamController.broadcast();
+  final StreamController<String> _commands = StreamController.broadcast();
+
+  int enterCount = 0;
+  int exitCount = 0;
+  int closeCount = 0;
+  bool closePending = false;
+  bool? autoEnterEnabled;
+  double? aspectRatio;
+  Rect? sourceRect;
+  bool disposed = false;
+
+  @override
+  Stream<bool> get activeChanges => _active.stream;
+
+  @override
+  Stream<String> get commands => _commands.stream;
+
+  @override
+  Future<bool> isSupported() async => supported;
+
+  @override
+  Future<void> setAutoEnter({
+    required bool enabled,
+    required double aspectRatio,
+    Rect? sourceRect,
+  }) async {
+    autoEnterEnabled = enabled;
+    this.aspectRatio = aspectRatio;
+    this.sourceRect = sourceRect;
+  }
+
+  @override
+  Future<void> enter({required double aspectRatio, Rect? sourceRect}) async {
+    enterCount += 1;
+    this.aspectRatio = aspectRatio;
+    this.sourceRect = sourceRect;
+  }
+
+  @override
+  Future<void> exit() async {
+    exitCount += 1;
+  }
+
+  @override
+  Future<void> close() async {
+    closeCount += 1;
+    closePending = true;
+  }
+
+  /// 模拟窗口从任务栏恢复：延迟关闭完成，页面退出小窗布局。
+  void completeClose() {
+    if (!closePending) {
+      return;
+    }
+    closePending = false;
+    _active.add(false);
+  }
+
+  @override
+  Future<void> startDragging() async {}
+
+  void emitActive(bool active) {
+    _active.add(active);
+  }
+
+  void emitCommand(String command) {
+    _commands.add(command);
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+    _active.close();
     _commands.close();
   }
 }

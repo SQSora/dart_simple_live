@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:simple_live_app/modules/live_room/display/live_mini_window_platform.dart';
 import 'package:simple_live_app/modules/live_room/widgets/chat_settings_view.dart';
 import 'package:simple_live_app/modules/live_room/widgets/playback_settings_panel.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
@@ -63,6 +64,24 @@ class LiveRoomSettingsPage extends StatelessWidget {
               value: store.forceHttps,
               onChanged: store.setForceHttps,
             ),
+            if (supportsLiveMiniWindow) ...[
+              const LiveSettingsSectionHeader("小窗播放"),
+              if (isSystemPipTarget) ...[
+                LiveSettingsSwitchTile(
+                  title: "切到后台打开小窗",
+                  subtitle: "按 Home 或切到其他应用时缩小为悬浮窗，继续看画面",
+                  value: store.pipOnBackground,
+                  onChanged: store.setPipOnBackground,
+                ),
+                const LiveSettingsDivider(),
+              ],
+              LiveSettingsSwitchTile(
+                title: "小窗显示弹幕",
+                subtitle: "小窗画面中继续显示弹幕，字号自动缩小",
+                value: store.pipShowDanmaku,
+                onChanged: store.setPipShowDanmaku,
+              ),
+            ],
             const LiveSettingsDivider(),
             LiveSettingsChoiceTile(
               title: "画面尺寸",

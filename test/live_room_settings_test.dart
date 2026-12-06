@@ -31,6 +31,8 @@ void main() {
     store.setHardwareDecode(false);
     store.setCompatibilityMode(true);
     store.setBackgroundPlayback(false);
+    store.setPipOnBackground(true);
+    store.setPipShowDanmaku(false);
     store.setForceHttps(true);
     store.setScaleMode(3);
     store.setAutoFullScreen(true);
@@ -47,6 +49,8 @@ void main() {
     expect(store.hardwareDecode, isFalse);
     expect(store.compatibilityMode, isTrue);
     expect(store.backgroundPlayback, isFalse);
+    expect(store.pipOnBackground, isTrue);
+    expect(store.pipShowDanmaku, isFalse);
     expect(store.forceHttps, isTrue);
     expect(store.scaleMode, 3);
     expect(store.autoFullScreen, isTrue);
@@ -61,6 +65,8 @@ void main() {
     expect(store.hardwareDecode, isTrue);
     expect(store.compatibilityMode, isFalse);
     expect(store.backgroundPlayback, isTrue);
+    expect(store.pipOnBackground, isFalse);
+    expect(store.pipShowDanmaku, isTrue);
     expect(store.scaleMode, 0);
     expect(store.qualityLevel, 1);
     expect(store.chatTextSize, 14);
@@ -199,7 +205,7 @@ void main() {
   });
 
   testWidgets("mine page opens live room settings", (tester) async {
-    tester.view.physicalSize = const Size(420, 900);
+    tester.view.physicalSize = const Size(420, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -217,7 +223,7 @@ void main() {
   testWidgets("live room settings page shows player, quality and chat", (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(420, 900);
+    tester.view.physicalSize = const Size(420, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -228,6 +234,9 @@ void main() {
     expect(find.text("播放器"), findsOneWidget);
     expect(find.text("硬件解码"), findsOneWidget);
     expect(find.text("后台继续播放"), findsOneWidget);
+    expect(find.text("小窗播放"), findsOneWidget);
+    expect(find.text("切到后台打开小窗"), findsOneWidget);
+    expect(find.text("小窗显示弹幕"), findsOneWidget);
     expect(find.text("使用 HTTPS 链接"), findsOneWidget);
     expect(find.text("画面尺寸"), findsOneWidget);
     expect(find.text("进入直播间自动全屏"), findsOneWidget);

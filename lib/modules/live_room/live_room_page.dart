@@ -6,6 +6,7 @@ import 'package:simple_live_app/app/app_exit.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/modules/live_room/data/live_room_repository.dart';
 import 'package:simple_live_app/modules/live_room/display/live_display_platform.dart';
+import 'package:simple_live_app/modules/live_room/display/live_mini_window_platform.dart';
 import 'package:simple_live_app/modules/live_room/display/live_screen_awake_platform.dart';
 import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
 import 'package:simple_live_app/modules/live_room/background_playback_controller.dart';
@@ -20,6 +21,7 @@ import 'package:simple_live_app/modules/live_room/widgets/live_room_header.dart'
 import 'package:simple_live_app/modules/live_room/widgets/live_room_info_view.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_settings_tab.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_video_area.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_mini_view.dart';
 import 'package:simple_live_app/services/background_playback_platform.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
@@ -45,6 +47,7 @@ class LiveRoomPage extends StatefulWidget {
   final LiveGesturePlatform? gesturePlatform;
   final LiveScreenAwakePlatform? screenAwakePlatform;
   final BackgroundPlaybackPlatform? backgroundPlaybackPlatform;
+  final LiveMiniWindowPlatform? miniWindowPlatform;
 
   /// 测试可注入退出行为，避免真正结束进程。
   final Future<void> Function()? exitApp;
@@ -61,6 +64,7 @@ class LiveRoomPage extends StatefulWidget {
     this.gesturePlatform,
     this.screenAwakePlatform,
     this.backgroundPlaybackPlatform,
+    this.miniWindowPlatform,
     this.exitApp,
     super.key,
   });
@@ -244,6 +248,8 @@ class _LiveRoomPageState extends State<LiveRoomPage> {
         displayPlatform: _displayPlatform,
         gesturePlatform: _gesturePlatform,
         screenAwakePlatform: _screenAwakePlatform,
+        backgroundPlayback: _backgroundPlayback,
+        miniWindowPlatform: widget.miniWindowPlatform,
       ),
     );
   }
@@ -253,11 +259,15 @@ class _LiveRoomPageBody extends StatefulWidget {
   final LiveDisplayPlatform displayPlatform;
   final LiveGesturePlatform gesturePlatform;
   final LiveScreenAwakePlatform screenAwakePlatform;
+  final BackgroundPlaybackController backgroundPlayback;
+  final LiveMiniWindowPlatform? miniWindowPlatform;
 
   const _LiveRoomPageBody({
     required this.displayPlatform,
     required this.gesturePlatform,
     required this.screenAwakePlatform,
+    required this.backgroundPlayback,
+    this.miniWindowPlatform,
   });
 
   @override
@@ -274,6 +284,17 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   late final TabController _tabController;
   late final LivePlaybackController _playback;
   late final LiveScreenAwakePlatform _screenAwakePlatform;
+  late final LiveRoomViewModel _viewModel;
+  late final LiveRoomSettingsStore _liveSettings;
+  late final LiveMiniWindowPlatform _miniWindowPlatform;
+  final GlobalKey _videoContentKey = GlobalKey();
+  StreamSubscription<bool>? _miniActiveSubscription;
+  StreamSubscription<String>? _miniCommandSubscription;
+  Timer? _miniCloseTimer;
+  bool _miniActive = false;
+  bool _miniSupported = false;
+  bool _miniAutoEnter = false;
+  String? _miniSignature;
   double _sidePanelWidth = _defaultSidePanelWidth;
   LiveRoomDisplayMode _displayMode = LiveRoomDisplayMode.inline;
   LiveRoomDisplayMode _modeBeforeSystemFullscreen = LiveRoomDisplayMode.inline;
@@ -289,8 +310,22 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     _tabController = TabController(length: 3, vsync: this);
     _screenAwakePlatform = widget.screenAwakePlatform;
     _playback = context.read<LivePlaybackController>();
+    _viewModel = context.read<LiveRoomViewModel>();
+    _liveSettings = context.read<LiveRoomSettingsStore>();
     _playback.addListener(_handlePlaybackChanged);
     _playback.addListener(_syncScreenAwake);
+    _playback.addListener(_syncMiniWindow);
+    _viewModel.addListener(_syncMiniWindow);
+    _liveSettings.addListener(_syncMiniWindow);
+    _miniWindowPlatform =
+        widget.miniWindowPlatform ?? createLiveMiniWindowPlatform();
+    _miniActiveSubscription = _miniWindowPlatform.activeChanges.listen(
+      _handleMiniActiveChanged,
+    );
+    _miniCommandSubscription = _miniWindowPlatform.commands.listen(
+      _handleMiniCommand,
+    );
+    unawaited(_initMiniWindowSupport());
     WidgetsBinding.instance.addObserver(this);
     final stored = DBService.instance.settingsBox.get(_sidePanelWidthKey);
     if (stored is num) {
@@ -303,11 +338,163 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       if (!mounted) {
         return;
       }
-      final settings = context.read<LiveRoomSettingsStore>();
-      if (settings.autoFullScreen) {
+      if (_liveSettings.autoFullScreen) {
         unawaited(_enterSystemFullscreen());
       }
+      _syncMiniWindow();
     });
+  }
+
+  Future<void> _initMiniWindowSupport() async {
+    final supported = await _miniWindowPlatform.isSupported();
+    if (!mounted) {
+      return;
+    }
+    if (_miniSupported != supported) {
+      setState(() {
+        _miniSupported = supported;
+      });
+    }
+    _syncMiniWindow();
+  }
+
+  double get _miniAspectRatio => _playback.isVertical ? 9 / 16 : 16 / 9;
+
+  Rect? _videoSourceRect() {
+    final videoContext = _videoContentKey.currentContext;
+    if (videoContext == null) {
+      return null;
+    }
+    final renderObject = videoContext.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) {
+      return null;
+    }
+    final offset = renderObject.localToGlobal(Offset.zero);
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return Rect.fromLTWH(
+      offset.dx * ratio,
+      offset.dy * ratio,
+      renderObject.size.width * ratio,
+      renderObject.size.height * ratio,
+    );
+  }
+
+  void _syncMiniWindow() {
+    if (!mounted || !_miniSupported) {
+      return;
+    }
+    final enabled =
+        !_miniActive &&
+        _displayMode == LiveRoomDisplayMode.inline &&
+        _liveSettings.pipOnBackground &&
+        _playback.hasVideo &&
+        !_playback.notLive &&
+        _playback.error == null;
+    final aspectRatio = _miniAspectRatio;
+    final sourceRect = enabled ? _videoSourceRect() : null;
+    final signature = "$enabled|$aspectRatio|$sourceRect";
+    if (signature != _miniSignature) {
+      _miniSignature = signature;
+      _miniAutoEnter = enabled;
+      unawaited(
+        _miniWindowPlatform.setAutoEnter(
+          enabled: enabled,
+          aspectRatio: aspectRatio,
+          sourceRect: sourceRect,
+        ),
+      );
+    }
+  }
+
+  Future<void> _enterMiniWindow() async {
+    if (!_miniSupported || _miniActive || _isExpanded || !_playback.hasVideo) {
+      return;
+    }
+    await _miniWindowPlatform.enter(
+      aspectRatio: _miniAspectRatio,
+      sourceRect: _videoSourceRect(),
+    );
+  }
+
+  Future<void> _exitMiniWindow({required bool stopPlayback}) async {
+    if (stopPlayback) {
+      if (_playback.playing) {
+        _playback.togglePlay();
+      }
+      await widget.backgroundPlayback.pauseForAutoExit();
+    }
+    await _miniWindowPlatform.exit();
+  }
+
+  Future<void> _closeMiniWindow() async {
+    if (_playback.playing) {
+      _playback.togglePlay();
+    }
+    await widget.backgroundPlayback.pauseForAutoExit();
+    // 最小化后保持小窗布局，等窗口恢复时再还原尺寸，避免恢复后仍是小窗尺寸。
+    await _miniWindowPlatform.close();
+  }
+
+  void _handleMiniActiveChanged(bool active) {
+    if (!mounted) {
+      return;
+    }
+    _miniCloseTimer?.cancel();
+    if (active == _miniActive) {
+      return;
+    }
+    setState(() {
+      _miniActive = active;
+    });
+    if (active) {
+      _viewModel.resumeDanmakuIfEnabled();
+      return;
+    }
+    _syncMiniWindow();
+    if (_miniWindowPlatform.mode != LiveMiniWindowMode.systemPip) {
+      return;
+    }
+    // 系统画中画退出后可能是“展开回应用”，也可能是“关闭小窗”。
+    // 只有留在后台时才停止播放与常驻通知。
+    _miniCloseTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) {
+        return;
+      }
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        return;
+      }
+      unawaited(_stopForMiniClose());
+    });
+  }
+
+  Future<void> _stopForMiniClose() async {
+    if (_playback.playing) {
+      _playback.togglePlay();
+    }
+    await widget.backgroundPlayback.pauseForAutoExit();
+  }
+
+  void _handleMiniCommand(String command) {
+    switch (command) {
+      case "play":
+        if (!_playback.playing && !_playback.notLive) {
+          _playback.togglePlay();
+        }
+        break;
+      case "pause":
+        if (_playback.playing) {
+          _playback.togglePlay();
+        }
+        break;
+      case "close":
+        unawaited(_closeMiniWindow());
+        break;
+    }
+  }
+
+  double get _miniDanmakuScale {
+    final width = MediaQuery.sizeOf(context).width;
+    return (width / 400).clamp(0.35, 1.0);
   }
 
   void _saveSidePanelWidth() {
@@ -357,7 +544,11 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
+    if (_appResumed) {
+      _miniCloseTimer?.cancel();
+    }
     _syncScreenAwake();
+    _syncMiniWindow();
   }
 
   Future<void> _applyFullscreenOrientation(
@@ -416,8 +607,18 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _miniCloseTimer?.cancel();
+    _miniCloseTimer = null;
     _playback.removeListener(_handlePlaybackChanged);
     _playback.removeListener(_syncScreenAwake);
+    _playback.removeListener(_syncMiniWindow);
+    _viewModel.removeListener(_syncMiniWindow);
+    _liveSettings.removeListener(_syncMiniWindow);
+    unawaited(_miniActiveSubscription?.cancel());
+    unawaited(_miniCommandSubscription?.cancel());
+    _miniActiveSubscription = null;
+    _miniCommandSubscription = null;
+    _miniWindowPlatform.dispose();
     unawaited(_screenAwakePlatform.disable());
     if (_displayMode == LiveRoomDisplayMode.systemFullscreen) {
       unawaited(widget.displayPlatform.exitSystemFullscreen());
@@ -436,6 +637,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       _displayMode = LiveRoomDisplayMode.windowFullscreen;
     });
     _syncScreenAwake();
+    _syncMiniWindow();
   }
 
   void _exitWindowFullscreen() {
@@ -446,6 +648,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       _displayMode = LiveRoomDisplayMode.inline;
     });
     _syncScreenAwake();
+    _syncMiniWindow();
   }
 
   Future<void> _enterSystemFullscreen() async {
@@ -460,6 +663,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       _displayMode = LiveRoomDisplayMode.systemFullscreen;
     });
     _syncScreenAwake();
+    _syncMiniWindow();
     try {
       await widget.displayPlatform.enterSystemFullscreen(
         orientation: orientation,
@@ -473,6 +677,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
         _displayMode = previous;
       });
       _syncScreenAwake();
+      _syncMiniWindow();
     }
   }
 
@@ -486,6 +691,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
       _displayMode = previous;
     });
     _syncScreenAwake();
+    _syncMiniWindow();
     try {
       await widget.displayPlatform.exitSystemFullscreen();
     } catch (_) {
@@ -540,9 +746,42 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     );
   }
 
+  Widget _buildMini() {
+    final viewModel = context.watch<LiveRoomViewModel>();
+    final settings = context.watch<LiveRoomSettingsStore>();
+    final isDesktop =
+        _miniWindowPlatform.mode == LiveMiniWindowMode.desktopWindow;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || !isDesktop) {
+          return;
+        }
+        unawaited(_exitMiniWindow(stopPlayback: false));
+      },
+      child: Scaffold(
+        key: const Key("live_mini_page"),
+        backgroundColor: Colors.black,
+        body: LiveMiniView(
+          showDanmaku: settings.pipShowDanmaku && viewModel.danmakuEnabled,
+          danmakuScale: _miniDanmakuScale,
+          onRestore: isDesktop
+              ? () => unawaited(_exitMiniWindow(stopPlayback: false))
+              : null,
+          onReload: isDesktop ? () => unawaited(viewModel.refresh()) : null,
+          onClose: isDesktop ? () => unawaited(_closeMiniWindow()) : null,
+          onDragStart: isDesktop ? _miniWindowPlatform.startDragging : null,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final viewModel = context.read<LiveRoomViewModel>();
+    if (_miniActive) {
+      return _buildMini();
+    }
     if (_isExpanded) {
       return _buildExpanded();
     }
@@ -584,6 +823,10 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
                                   Expanded(
                                     child: LiveVideoArea(
                                       showQualityLine: true,
+                                      supportsMiniWindow: _miniSupported,
+                                      miniWindowArmed: _miniAutoEnter,
+                                      contentKey: _videoContentKey,
+                                      onEnterMiniWindow: _enterMiniWindow,
                                       gesturePlatform: widget.gesturePlatform,
                                       supportsWindowFullscreen: widget
                                           .displayPlatform
@@ -612,6 +855,10 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
                                   AspectRatio(
                                     aspectRatio: 16 / 9,
                                     child: LiveVideoArea(
+                                      supportsMiniWindow: _miniSupported,
+                                      miniWindowArmed: _miniAutoEnter,
+                                      contentKey: _videoContentKey,
+                                      onEnterMiniWindow: _enterMiniWindow,
                                       gesturePlatform: widget.gesturePlatform,
                                       supportsWindowFullscreen: widget
                                           .displayPlatform

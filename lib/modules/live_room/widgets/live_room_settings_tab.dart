@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:simple_live_app/modules/live_room/auto_exit_time.dart';
+import 'package:simple_live_app/modules/live_room/display/live_mini_window_platform.dart';
 import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
-import 'package:simple_live_app/modules/live_room/models/danmaku_settings_target.dart';
 import 'package:simple_live_app/modules/live_room/widgets/chat_settings_view.dart';
 import 'package:simple_live_app/modules/live_room/widgets/danmaku_settings_view.dart';
 import 'package:simple_live_app/modules/live_room/widgets/danmaku_shield_view.dart';
@@ -24,13 +24,32 @@ class LiveRoomSettingsTab extends StatelessWidget {
       children: [
         _AutoExitSettingsTile(viewModel: viewModel),
         const LiveSettingsDivider(),
-        _CollapsibleDanmakuSettings(target: viewModel),
+        _CollapsibleDanmakuSettings(viewModel: viewModel),
         Divider(
           height: 1,
           indent: 16,
           endIndent: 16,
           color: colorScheme.outlineVariant.withValues(alpha: 0.45),
         ),
+        if (supportsLiveMiniWindow) ...[
+          const LiveSettingsSectionHeader("小窗播放"),
+          if (isSystemPipTarget) ...[
+            LiveSettingsSwitchTile(
+              title: "切到后台打开小窗",
+              subtitle: "按 Home 或切到其他应用时缩小为悬浮窗，继续看画面",
+              value: settings.pipOnBackground,
+              onChanged: settings.setPipOnBackground,
+            ),
+            const LiveSettingsDivider(),
+          ],
+          LiveSettingsSwitchTile(
+            title: "小窗显示弹幕",
+            subtitle: "小窗画面中继续显示弹幕，字号自动缩小",
+            value: settings.pipShowDanmaku,
+            onChanged: settings.setPipShowDanmaku,
+          ),
+          if (isDesktopMiniWindowTarget) const LiveSettingsDivider(),
+        ],
         const LiveSettingsSectionHeader("聊天区"),
         const ChatSettingsView(),
         const LiveSettingsSectionHeader("更多设置"),
@@ -107,23 +126,15 @@ class _AutoExitSettingsTile extends StatelessWidget {
   }
 }
 
-class _CollapsibleDanmakuSettings extends StatefulWidget {
-  final DanmakuSettingsTarget target;
+class _CollapsibleDanmakuSettings extends StatelessWidget {
+  final LiveRoomViewModel viewModel;
 
-  const _CollapsibleDanmakuSettings({required this.target});
-
-  @override
-  State<_CollapsibleDanmakuSettings> createState() =>
-      _CollapsibleDanmakuSettingsState();
-}
-
-class _CollapsibleDanmakuSettingsState
-    extends State<_CollapsibleDanmakuSettings> {
-  bool _expanded = false;
+  const _CollapsibleDanmakuSettings({required this.viewModel});
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final expanded = viewModel.danmakuSettingsExpanded;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -135,21 +146,17 @@ class _CollapsibleDanmakuSettingsState
           leading: const Icon(Icons.subtitles_outlined),
           title: const Text("弹幕设置"),
           trailing: AnimatedRotation(
-            turns: _expanded ? 0.5 : 0.0,
+            turns: expanded ? 0.5 : 0.0,
             duration: const Duration(milliseconds: 200),
             child: const Icon(Icons.expand_more),
           ),
-          onTap: () {
-            setState(() {
-              _expanded = !_expanded;
-            });
-          },
+          onTap: viewModel.toggleDanmakuSettingsExpanded,
         ),
         AnimatedSize(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
           alignment: Alignment.topCenter,
-          child: _expanded
+          child: expanded
               ? Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -159,7 +166,7 @@ class _CollapsibleDanmakuSettingsState
                       endIndent: 16,
                       color: colorScheme.outlineVariant.withValues(alpha: 0.45),
                     ),
-                    DanmakuSettingsView(target: widget.target),
+                    DanmakuSettingsView(target: viewModel),
                   ],
                 )
               : const SizedBox(width: double.infinity),

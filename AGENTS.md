@@ -102,6 +102,19 @@
 - 通知权限（Android 13+）不可用时不要启动前台服务，提示用户去系统设置授权；测试通过 `LiveRoomPage(backgroundPlaybackPlatform:)` 注入 fake。
 - 不在 `PlaybackService` 里持有播放器；播放仍在 Flutter 侧 media_kit。划掉最近任务后不保证继续播放。
 
+### 小窗播放
+
+- `LiveRoomSettingsStore.pipOnBackground`（键 `LiveRoomPipOnBackground`，默认关）控制切到后台自动进入小窗；`pipShowDanmaku`（键 `LiveRoomPipShowDanmaku`，默认开）控制小窗内的弹幕。
+- 形态按平台区分：Android 使用系统 PiP（`supportsPictureInPicture` + `MainActivity` 的 `simple_live/mini_window` 通道）；桌面使用 `window_manager` 缩小为置顶迷你窗口；iOS 暂不支持，设置项隐藏。桌面按需求只保留手动入口。
+- 设置入口有两处：我的 → 直播间设置，以及直播间“设置”Tab 的“小窗播放”分组；播放器控制栏另有手动小窗按钮（全屏中不显示）。
+- 自动进入条件：设置开启、已有视频、非未开播 / 无错误、不在窗口 / 系统全屏，并且当前不在小窗中。Android 12+ 用 `setAutoEnterEnabled`，低版本在 `onUserLeaveHint` 兜底。
+- Android `PictureInPictureParams` 使用直播流的 16:9 / 9:16 和视频区域 `sourceRectHint`，不添加自定义播放 / 暂停 action；小窗的关闭按钮由系统画中画提供，不能隐藏。
+- 关闭小窗（系统 X）视为停止：暂停播放并停止 `PlaybackService`；展开小窗回应用则继续播放。小窗期间锁屏不算关闭，仍按“后台继续播放”工作。
+- 进入小窗后页面只渲染 `LiveMiniView`（视频 + 可选弹幕），弹幕字号与上下边距按窗口宽度缩放；`LiveVideoArea` 的 `pauseUponEnteringBackgroundMode` 同时参考 `miniWindowArmed`，避免进小窗时被 media_kit 暂停。
+- 桌面迷你窗隐藏标题栏并置顶，拖动窗口用 `windowManager.startDragging`；鼠标进入窗口后才显示工具条，按钮为“播放/暂停、重新加载、放大、关闭”，按钮间距 10。“放大”恢复原窗口大小并把页面带回前台；“重新加载”调用 `LiveRoomViewModel.refresh()`。
+- 桌面“关闭”只最小化窗口并保持小窗布局，等 `WindowListener.onWindowRestore` 触发后再恢复原尺寸、标题栏和置顶状态，最后通知页面切回内嵌布局。不要最小化后立刻 `setSize`：Windows 不会更新最小化窗口的恢复位置，任务栏恢复后会回到小窗尺寸导致页面错乱。
+- 测试通过 `LiveRoomPage(miniWindowPlatform:)` 注入 `FakeLiveMiniWindowPlatform`。
+
 ## 数据与持久化
 
 ### Hive
@@ -124,7 +137,7 @@
 | `ThemeSettingsStore` | `AppThemeColor`、`AppThemeMode`、`FrostedBars` |
 | `HomeSettingsStore` | `HomeTabOrder`、`PlatformOrder` |
 | `FollowService` | `FollowSortMode`、`FollowStatusConcurrency`、`FollowShowReplay` |
-| `LiveRoomSettingsStore` | `LiveRoomHardwareDecode`、`LiveRoomCompatibilityMode`、`LiveRoomBackgroundPlayback`、`LiveRoomForceHttps`、`LiveRoomScaleMode`、`LiveRoomAutoFullScreen`、`LiveRoomQualityLevel`、`LiveRoomQualityLevelCellular`、`LiveRoomChatTextSize`、`LiveRoomChatTextGap`、`LiveRoomChatBubbleStyle`、`LiveRoomShieldKeywords` |
+| `LiveRoomSettingsStore` | `LiveRoomHardwareDecode`、`LiveRoomCompatibilityMode`、`LiveRoomBackgroundPlayback`、`LiveRoomPipOnBackground`、`LiveRoomPipShowDanmaku`、`LiveRoomForceHttps`、`LiveRoomScaleMode`、`LiveRoomAutoFullScreen`、`LiveRoomQualityLevel`、`LiveRoomQualityLevelCellular`、`LiveRoomChatTextSize`、`LiveRoomChatTextGap`、`LiveRoomChatBubbleStyle`、`LiveRoomShieldKeywords` |
 | `DanmakuSettingsStore` | `DanmuEnable`、`DanmuArea`、`DanmuOpacity`、`DanmuSize`、`DanmuFontWeight`、`DanmuSpeed`、`DanmuTopMargin`、`DanmuBottomMargin` |
 | `AutoExitSettingsStore` | `AutoExitEnable`、`AutoExitDuration`、`RoomAutoExitDuration`（1～1439 分钟） |
 | 其他 | `LiveRoomSidePanelWidth`、`BilibiliCookie`、`DouyinCookie` |

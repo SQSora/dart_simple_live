@@ -1,0 +1,436 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:simple_live_app/app/sites.dart';
+import 'package:simple_live_app/modules/live_room/display/live_mini_window_platform.dart';
+import 'package:simple_live_app/modules/live_room/live_room_page.dart';
+import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
+import 'package:simple_live_app/services/live_room_settings_store.dart';
+import 'package:simple_live_core/simple_live_core.dart';
+
+import 'test_helpers.dart';
+
+class _MiniTestPlayback extends LivePlaybackController {
+  _MiniTestPlayback({
+    required super.site,
+    required super.roomId,
+    required super.repository,
+  }) : super(createPlayer: false);
+
+  bool _playing = true;
+
+  @override
+  bool get playing => _playing;
+
+  @override
+  bool get notLive => false;
+
+  @override
+  String? get error => null;
+
+  @override
+  bool get hasVideo => true;
+
+  @override
+  bool get isVertical => false;
+
+  void setPlaying(bool value) {
+    if (_playing == value) {
+      return;
+    }
+    _playing = value;
+    notifyListeners();
+  }
+
+  @override
+  void togglePlay() {
+    setPlaying(!_playing);
+  }
+}
+
+void main() {
+  final site = Sites.allSites["bilibili"]!;
+  final room = LiveRoomItem(
+    roomId: "mini_room",
+    title: "小窗测试",
+    cover: "",
+    userName: "测试主播",
+  );
+
+  setUpAll(() async {
+    await initTestHive();
+  });
+
+  setUp(() async {
+    await clearTestData();
+  });
+
+  tearDownAll(() async {
+    await closeTestHive();
+  });
+
+  Widget buildPage({
+    required FakeLiveMiniWindowPlatform platform,
+    required _MiniTestPlayback playback,
+    required FakeBackgroundPlaybackPlatform background,
+    FakeLiveRoomRepository? repository,
+  }) {
+    final fakeRepository = repository ?? FakeLiveRoomRepository(site: site);
+    return testApp(
+      LiveRoomPage(
+        site: site,
+        room: room,
+        trackVisit: false,
+        repository: fakeRepository,
+        playback: playback,
+        displayPlatform: FakeLiveDisplayPlatform(),
+        gesturePlatform: FakeLiveGesturePlatform(),
+        screenAwakePlatform: FakeLiveScreenAwakePlatform(),
+        backgroundPlaybackPlatform: background,
+        miniWindowPlatform: platform,
+      ),
+    );
+  }
+
+  _MiniTestPlayback createPlayback(FakeLiveRoomRepository repository) {
+    return _MiniTestPlayback(
+      site: site,
+      roomId: room.roomId,
+      repository: repository,
+    );
+  }
+
+  testWidgets("arms auto enter only when the setting is enabled", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(platform.autoEnterEnabled, isFalse);
+
+    await tester.runAsync(() async {
+      LiveRoomSettingsStore.instance.setPipOnBackground(true);
+    });
+    await tester.pump();
+
+    expect(platform.autoEnterEnabled, isTrue);
+    expect(platform.aspectRatio, closeTo(16 / 9, 0.001));
+
+    await tester.runAsync(() async {
+      LiveRoomSettingsStore.instance.setPipOnBackground(false);
+    });
+    await tester.pump();
+
+    expect(platform.autoEnterEnabled, isFalse);
+  });
+
+  testWidgets("active mini window shows video only", (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text("聊天"), findsOneWidget);
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key("live_mini_page")), findsOneWidget);
+    expect(find.byKey(const Key("live_mini_view")), findsOneWidget);
+    expect(find.text("聊天"), findsNothing);
+    expect(find.text("设置"), findsNothing);
+
+    platform.emitActive(false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.byKey(const Key("live_mini_page")), findsNothing);
+    expect(find.text("聊天"), findsOneWidget);
+  });
+
+  testWidgets("control bar starts the mini window manually", (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt));
+    await tester.pump();
+
+    expect(platform.enterCount, 1);
+  });
+
+  testWidgets("closing the mini window in background stops playback", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+    expect(playback.playing, isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+
+    platform.emitActive(false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(playback.playing, isFalse);
+  });
+
+  testWidgets("expanding the mini window keeps playback running", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    platform.emitActive(false);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(playback.playing, isTrue);
+  });
+
+  testWidgets("desktop close keeps the mini layout until the window restores", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform(
+      mode: LiveMiniWindowMode.desktopWindow,
+    );
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+
+    await _hoverMiniWindow(tester);
+    await tester.tap(find.byTooltip("关闭"));
+    await tester.pump();
+    await tester.pump();
+
+    expect(platform.closeCount, 1);
+    expect(platform.exitCount, 0);
+    expect(playback.playing, isFalse);
+    // 窗口最小化期间仍保持小窗布局，避免内嵌页面在最小化尺寸下重建。
+    expect(find.byKey(const Key("live_mini_page")), findsOneWidget);
+
+    platform.completeClose();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key("live_mini_page")), findsNothing);
+  });
+
+  testWidgets("desktop toolbar reloads the live room", (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform(
+      mode: LiveMiniWindowMode.desktopWindow,
+    );
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+
+    final before = repository.detailRequests;
+    await _hoverMiniWindow(tester);
+    await tester.tap(find.byTooltip("重新加载"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(repository.detailRequests, greaterThan(before));
+  });
+
+  testWidgets("desktop toolbar play button toggles playback", (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform(
+      mode: LiveMiniWindowMode.desktopWindow,
+    );
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+
+    await _hoverMiniWindow(tester);
+    expect(find.byTooltip("暂停"), findsOneWidget);
+
+    await tester.tap(find.byTooltip("暂停"));
+    await tester.pump();
+
+    expect(playback.playing, isFalse);
+    expect(find.byTooltip("播放"), findsOneWidget);
+  });
+}
+
+Future<void> _hoverMiniWindow(WidgetTester tester) async {
+  final center = tester.getCenter(find.byKey(const Key("live_mini_view")));
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: center + const Offset(-40, -40));
+  addTearDown(mouse.removePointer);
+  await mouse.moveTo(center);
+  await tester.pump();
+}

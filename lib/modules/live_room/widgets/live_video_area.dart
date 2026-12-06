@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
 import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
 import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
+import 'package:simple_live_app/modules/live_room/widgets/danmaku_overlay.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_switch_panel.dart';
 import 'package:simple_live_app/modules/live_room/widgets/quality_line_panel.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
@@ -20,20 +20,28 @@ class LiveVideoArea extends StatefulWidget {
   final bool isSystemFullscreen;
   final bool supportsWindowFullscreen;
   final bool showQualityLine;
+  final bool supportsMiniWindow;
+  final bool miniWindowArmed;
+  final Key? contentKey;
   final LiveGesturePlatform? gesturePlatform;
   final VoidCallback? onToggleWindowFullscreen;
   final VoidCallback? onToggleFullscreen;
   final VoidCallback? onExitFullscreen;
+  final VoidCallback? onEnterMiniWindow;
 
   const LiveVideoArea({
     this.isWindowFullscreen = false,
     this.isSystemFullscreen = false,
     this.supportsWindowFullscreen = false,
     this.showQualityLine = false,
+    this.supportsMiniWindow = false,
+    this.miniWindowArmed = false,
+    this.contentKey,
     this.gesturePlatform,
     this.onToggleWindowFullscreen,
     this.onToggleFullscreen,
     this.onExitFullscreen,
+    this.onEnterMiniWindow,
     super.key,
   });
 
@@ -542,6 +550,13 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                       ),
                     ),
                   ],
+                  if (!_isExpanded && widget.supportsMiniWindow)
+                    _controlButton(
+                      icon: Icons.picture_in_picture_alt,
+                      tooltip: "小窗播放",
+                      size: 22,
+                      onPressed: () => widget.onEnterMiniWindow?.call(),
+                    ),
                   if (!_isExpanded && widget.supportsWindowFullscreen)
                     _controlButton(
                       icon: Icons.fit_screen_outlined,
@@ -596,7 +611,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
           child: Padding(
             padding: safeInsets,
             child: SizedBox.expand(
-              key: const Key("live_video_content_bounds"),
+              key: widget.contentKey ?? const Key("live_video_content_bounds"),
               child: !showVideo
                   ? const SizedBox.shrink()
                   : Video(
@@ -604,9 +619,11 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                       fit: settings.videoFit,
                       aspectRatio: settings.videoAspectRatio,
                       pauseUponEnteringBackgroundMode:
-                          !settings.backgroundPlayback,
+                          !(settings.backgroundPlayback ||
+                              widget.miniWindowArmed),
                       resumeUponEnteringForegroundMode:
-                          !settings.backgroundPlayback,
+                          !(settings.backgroundPlayback ||
+                              widget.miniWindowArmed),
                       controls: (_) => const SizedBox.shrink(),
                       wakelock: false,
                     ),
@@ -620,7 +637,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                 top: viewModel.danmakuTopMargin.toDouble(),
                 bottom: viewModel.danmakuBottomMargin.toDouble(),
               ),
-              child: _DanmakuOverlay(viewModel: viewModel),
+              child: DanmakuOverlay(viewModel: viewModel),
             ),
           ),
         if (_brightnessDim > 0)
@@ -698,45 +715,6 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
           ),
         if (_controlsVisible) _buildBottomBar(context, viewModel, safeInsets),
       ],
-    );
-  }
-}
-
-class _DanmakuOverlay extends StatefulWidget {
-  final LiveRoomViewModel viewModel;
-
-  const _DanmakuOverlay({required this.viewModel});
-
-  @override
-  State<_DanmakuOverlay> createState() => _DanmakuOverlayState();
-}
-
-class _DanmakuOverlayState extends State<_DanmakuOverlay> {
-  DanmakuController? _controller;
-
-  void _handleCreated(DanmakuController controller) {
-    _controller = controller;
-    widget.viewModel.initDanmakuController(controller);
-  }
-
-  @override
-  void dispose() {
-    widget.viewModel.detachDanmakuController(_controller);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final viewModel = widget.viewModel;
-    return DanmakuScreen(
-      createdController: _handleCreated,
-      option: DanmakuOption(
-        fontSize: viewModel.danmakuFontSize,
-        area: viewModel.danmakuArea,
-        duration: viewModel.danmakuDuration,
-        opacity: viewModel.danmakuOpacity,
-        fontWeight: (viewModel.danmakuFontWeight - 1).clamp(0, 8),
-      ),
     );
   }
 }

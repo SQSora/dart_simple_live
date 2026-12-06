@@ -1,7 +1,7 @@
 name: simple_live_app
 description: "Simple Live"
 publish_to: 'none'
-version: 26.12.01+261201
+version: 26.12.06+261206
 
 environment:
   sdk: ^3.12.2
