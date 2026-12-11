@@ -2,6 +2,7 @@ package com.sora.simple_live
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
 import io.flutter.embedding.android.FlutterActivity
@@ -32,6 +34,9 @@ class MainActivity : FlutterActivity() {
     private var pipAutoEnter = false
     private var pipAspectRatio: Rational = Rational(16, 9)
     private var pipSourceRect: Rect? = null
+
+    /// 刚退出画中画（展开或关闭）时置位，避免关闭小窗后立刻又被拉起来。
+    private var pipJustExited = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,9 +134,56 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Android 12 起由 setAutoEnterEnabled 交给系统处理，低版本在离开时手动进入。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipAutoEnter) {
-            enterMiniWindow()
+        // Android 12 起由 setAutoEnterEnabled 交给系统处理，这里作为兜底：
+        // 部分机型从多任务回到桌面时不会触发系统自动进入。
+        tryEnterMiniWindow()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 进多任务再回桌面时可能已经错过直接回桌面的时机，这里再试一次；
+        // 系统会拒绝已停止的 Activity，失败就按普通后台处理。
+        tryEnterMiniWindow()
+    }
+
+    private fun tryEnterMiniWindow() {
+        if (!pipAutoEnter || pipJustExited || isFinishing || isChangingConfigurations) {
+            return
+        }
+        if (!isPipSupported() || isInPictureInPictureModeCompat()) {
+            return
+        }
+        if (!screenIsInteractive()) {
+            // 息屏 / 锁屏时不要进入画中画。
+            return
+        }
+        try {
+            enterPictureInPictureMode(buildPipParams())
+        } catch (_: IllegalStateException) {
+            // Activity 已经不在前台，系统会拒绝进入画中画。
+        } catch (_: IllegalArgumentException) {
+            // 参数异常时保持普通后台。
+        }
+    }
+
+    private fun screenIsInteractive(): Boolean {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return powerManager.isInteractive
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pipJustExited = false
+        // 退到后台 / 方向切换期间调用 setPictureInPictureParams 可能被系统丢弃，
+        // 回到前台时用最新参数补一次，保证 sourceRectHint 与当前布局一致。
+        applyPipParams()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // 展开回应用时窗口重新拿到焦点，确保不会残留“刚退出小窗”的抑制状态。
+        if (hasFocus) {
+            pipJustExited = false
         }
     }
 
@@ -140,6 +192,9 @@ class MainActivity : FlutterActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!isInPictureInPictureMode) {
+            pipJustExited = true
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             miniWindowChannel?.invokeMethod("activeChanged", isInPictureInPictureMode)
         }
@@ -207,6 +262,9 @@ class MainActivity : FlutterActivity() {
         return try {
             enterPictureInPictureMode(buildPipParams())
         } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: IllegalStateException) {
+            // Activity 不在前台时系统会拒绝手动进入。
             false
         }
     }

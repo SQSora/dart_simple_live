@@ -181,7 +181,12 @@ class _LiveRoomPageState extends State<LiveRoomPage> {
         if (!mounted) {
           return;
         }
-        AppToast.show(context, "本次直播间的定时关闭已停止");
+        // 定时关闭弹窗可能出现在全屏播放中，这条提示会压在画面上。
+        AppToast.show(
+          context,
+          "本次直播间的定时关闭已停止",
+          overMedia: true,
+        );
         break;
       case LiveRoomAutoExitAction.delay:
         _viewModel.beginDelay();
@@ -381,15 +386,18 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     if (!mounted || !_miniSupported) {
       return;
     }
+    // 内嵌、窗口全屏、系统全屏都可以自动进入小窗；展开回来后继续保持原布局。
     final enabled =
         !_miniActive &&
-        _displayMode == LiveRoomDisplayMode.inline &&
         _liveSettings.pipOnBackground &&
         _playback.hasVideo &&
         !_playback.notLive &&
         _playback.error == null;
     final aspectRatio = _miniAspectRatio;
-    final sourceRect = enabled ? _videoSourceRect() : null;
+    // 全屏时内嵌视频的 GlobalKey 已经卸载，不要再用手上残留的矩形做过渡提示。
+    final sourceRect = enabled && _displayMode == LiveRoomDisplayMode.inline
+        ? _videoSourceRect()
+        : null;
     final signature = "$enabled|$aspectRatio|$sourceRect";
     if (signature != _miniSignature) {
       _miniSignature = signature;
@@ -457,6 +465,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     setState(() {
       _miniActive = active;
     });
+    _syncScreenAwake();
     if (active) {
       _miniExitPending = false;
       _viewModel.resumeDanmakuIfEnabled();
@@ -471,11 +480,28 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     // 关闭则走到 onStop（hidden / paused）。这里交给下一次生命周期事件判定，
     // 不再靠固定延时猜测。
     // 平台通道事件比生命周期回调晚到时，展开已经回到 resumed，直接判定展开。
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    if (_appResumed ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
       _miniExitPending = false;
+      _restoreFullscreenAfterMiniWindow();
       return;
     }
     _miniExitPending = true;
+  }
+
+  /// 从画中画展开回应用后，系统可能已经重置方向与沉浸式全屏；
+  /// 这里按当前布局重新落一次，保证回到原来的全屏状态。
+  void _restoreFullscreenAfterMiniWindow() {
+    if (!_appResumed ||
+        _miniActive ||
+        _displayMode != LiveRoomDisplayMode.systemFullscreen) {
+      return;
+    }
+    final orientation = _currentFullscreenOrientation;
+    _fullscreenOrientation = orientation;
+    unawaited(
+      widget.displayPlatform.enterSystemFullscreen(orientation: orientation),
+    );
   }
 
   Future<void> _stopForMiniClose() async {
@@ -514,7 +540,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   }
 
   bool get _shouldKeepScreenAwake {
-    if (!_appResumed || !_isExpanded) {
+    if (!_appResumed || !_isExpanded || _miniActive) {
       return false;
     }
     return _playback.hasVideo &&
@@ -540,6 +566,9 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     if (_appResumed) {
       // 展开回应用：画中画结束后回到前台，继续播放。
       _miniExitPending = false;
+      if (!_miniActive) {
+        _restoreFullscreenAfterMiniWindow();
+      }
     } else if (_miniExitPending &&
         (state == AppLifecycleState.paused ||
             state == AppLifecycleState.hidden)) {
@@ -615,6 +644,14 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     _liveSettings.removeListener(_syncMiniWindow);
     unawaited(_miniActiveSubscription?.cancel());
     _miniActiveSubscription = null;
+    // 离开直播间时取消自动进入小窗，否则之后在其它页面切后台也会被拉进画中画。
+    unawaited(
+      _miniWindowPlatform.setAutoEnter(
+        enabled: false,
+        aspectRatio: _miniAspectRatio,
+        sourceRect: null,
+      ),
+    );
     _miniWindowPlatform.dispose();
     unawaited(_screenAwakePlatform.disable());
     if (_displayMode == LiveRoomDisplayMode.systemFullscreen) {
@@ -646,6 +683,16 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     });
     _syncScreenAwake();
     _syncMiniWindow();
+    _syncMiniWindowAfterLayout();
+  }
+
+  /// 布局切换后下一帧再同步一次，让小窗过渡提示取到新布局的视频位置。
+  void _syncMiniWindowAfterLayout() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _syncMiniWindow();
+      }
+    });
   }
 
   Future<void> _enterSystemFullscreen() async {
@@ -689,6 +736,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     });
     _syncScreenAwake();
     _syncMiniWindow();
+    _syncMiniWindowAfterLayout();
     try {
       await widget.displayPlatform.exitSystemFullscreen();
     } catch (_) {
@@ -736,10 +784,12 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
           supportsWindowFullscreen:
               widget.displayPlatform.supportsWindowFullscreen,
           supportsMiniWindow: _miniSupported,
+          miniWindowArmed: _miniAutoEnter,
           onEnterMiniWindow: _enterMiniWindow,
           onToggleWindowFullscreen: _toggleWindowFullscreen,
           onToggleFullscreen: _toggleSystemFullscreen,
           onExitFullscreen: _exitSystemFullscreen,
+          onExitWindowFullscreen: _exitWindowFullscreen,
         ),
       ),
     );

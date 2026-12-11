@@ -3,10 +3,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/modules/live_room/display/live_display_platform.dart';
 import 'package:simple_live_app/modules/live_room/live_room_page.dart';
+import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
 import 'package:simple_live_app/modules/live_room/models/chat_message.dart';
 import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
 import 'package:simple_live_app/modules/live_room/widgets/chat_list.dart';
@@ -87,6 +89,41 @@ class _LoadingPlaybackController extends LivePlaybackController {
 
   @override
   bool get loading => true;
+}
+
+class _ChatDanmaku extends LiveDanmaku {
+  void emitChat(String content) {
+    onMessage?.call(
+      LiveMessage(
+        type: LiveMessageType.chat,
+        userName: "观众",
+        message: content,
+        color: LiveMessageColor.white,
+      ),
+    );
+  }
+}
+
+class _ChatRepository extends FakeLiveRoomRepository {
+  _ChatRepository({required super.site})
+    : super(
+        detail: LiveRoomDetail(
+          roomId: "test_room",
+          title: "测试直播间",
+          cover: "",
+          userName: "测试主播",
+          userAvatar: "",
+          online: 12345,
+          status: true,
+          url: "https://live.bilibili.com/test_room",
+          danmakuData: const <String, dynamic>{},
+        ),
+      );
+
+  final _ChatDanmaku danmaku = _ChatDanmaku();
+
+  @override
+  LiveDanmaku createDanmaku() => danmaku;
 }
 
 void main() {
@@ -345,6 +382,36 @@ void main() {
 
     expect(find.widgetWithText(Tab, "聊天"), findsOneWidget);
     expect(find.byIcon(Icons.fit_screen_outlined), findsOneWidget);
+  });
+
+  testWidgets('window fullscreen back button leaves window fullscreen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 500);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final platform = FakeLiveDisplayPlatform();
+    await tester.pumpWidget(buildLiveRoomPage(displayPlatform: platform));
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fit_screen_outlined));
+    await tester.pump();
+
+    // 窗口全屏顶栏和系统全屏一样带返回按钮。
+    expect(find.byKey(const Key("exit_window_fullscreen")), findsOneWidget);
+    expect(find.byIcon(Icons.fit_screen_rounded), findsOneWidget);
+    expect(find.widgetWithText(Tab, "聊天"), findsNothing);
+
+    await tester.tap(find.byKey(const Key("exit_window_fullscreen")));
+    await tester.pump();
+
+    expect(find.byKey(const Key("exit_window_fullscreen")), findsNothing);
+    expect(find.byIcon(Icons.fit_screen_outlined), findsOneWidget);
+    expect(find.widgetWithText(Tab, "聊天"), findsOneWidget);
+    expect(platform.enterSystemFullscreenCount, 0);
+    expect(platform.exitSystemFullscreenCount, 0);
   });
 
   testWidgets('mobile inline player only shows system fullscreen button', (
@@ -964,6 +1031,230 @@ void main() {
     expect(find.text("复制"), findsOneWidget);
   });
 
+  testWidgets(
+    'chat stops following after scrolling up and returns via button',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final repository = _ChatRepository(site: site);
+      await tester.pumpWidget(buildLiveRoomPage(repository: repository));
+      await tester.pump();
+      await tester.pump();
+
+      final chatList = find.byType(ChatList);
+      expect(chatList, findsOneWidget);
+
+      for (var index = 0; index < 40; index++) {
+        repository.danmaku.emitChat("消息 $index");
+      }
+      await tester.pump();
+      await tester.pump();
+
+      final scrollable = find.descendant(
+        of: chatList,
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable).position;
+
+      // 新消息默认跟到底部。
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.1));
+      expect(find.byKey(const Key("chat_back_to_latest")), findsNothing);
+
+      // 上滑看历史后不再自动跟随。
+      await tester.drag(
+        find.descendant(of: chatList, matching: find.byType(ListView)),
+        const Offset(0, 300),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key("chat_back_to_latest")), findsOneWidget);
+
+      final readingOffset = position.pixels;
+      expect(readingOffset, lessThan(position.maxScrollExtent));
+
+      repository.danmaku.emitChat("新消息");
+      await tester.pump();
+      await tester.pump();
+
+      expect(position.pixels, closeTo(readingOffset, 0.1));
+      expect(find.byKey(const Key("chat_back_to_latest")), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key("chat_back_to_latest")));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      expect(find.byKey(const Key("chat_back_to_latest")), findsNothing);
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.1));
+
+      // 回到底部后恢复自动跟随。
+      repository.danmaku.emitChat("继续跟随");
+      await tester.pump();
+      await tester.pump();
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.1));
+    },
+  );
+
+  testWidgets('wheel scrolling up stops following the chat', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = _ChatRepository(site: site);
+    await tester.pumpWidget(buildLiveRoomPage(repository: repository));
+    await tester.pump();
+    await tester.pump();
+
+    final chatList = find.byType(ChatList);
+    for (var index = 0; index < 40; index++) {
+      repository.danmaku.emitChat("消息 $index");
+    }
+    await tester.pump();
+    await tester.pump();
+
+    final scrollable = find.descendant(
+      of: chatList,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.1));
+
+    // 滚轮 / 触摸板上滑没有 dragDetails，同样要退出跟随。
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    pointer.hover(
+      tester.getCenter(
+        find.descendant(of: chatList, matching: find.byType(ListView)),
+      ),
+    );
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, -300)));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key("chat_back_to_latest")), findsOneWidget);
+    final readingOffset = position.pixels;
+    expect(readingOffset, lessThan(position.maxScrollExtent));
+
+    repository.danmaku.emitChat("新消息");
+    await tester.pump();
+    await tester.pump();
+    expect(position.pixels, closeTo(readingOffset, 0.1));
+  });
+
+  testWidgets('chat keeps history while scrolling and trims at the bottom', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = _ChatRepository(site: site);
+    await tester.pumpWidget(buildLiveRoomPage(repository: repository));
+    await tester.pump();
+    await tester.pump();
+
+    final chatList = find.byType(ChatList);
+    final viewModel = Provider.of<LiveRoomViewModel>(
+      tester.element(chatList),
+      listen: false,
+    );
+
+    for (var index = 0; index < 260; index++) {
+      repository.danmaku.emitChat("消息 $index");
+    }
+    await tester.pump();
+    await tester.pump();
+
+    expect(viewModel.messages.length, LiveRoomViewModel.chatMessageLimit);
+    expect(
+      viewModel.messages.first.content,
+      "消息 ${260 - LiveRoomViewModel.chatMessageLimit}",
+    );
+
+    await tester.drag(
+      find.descendant(of: chatList, matching: find.byType(ListView)),
+      const Offset(0, 300),
+    );
+    await tester.pump();
+
+    for (var index = 0; index < 20; index++) {
+      repository.danmaku.emitChat("历史 $index");
+    }
+    await tester.pump();
+    await tester.pump();
+
+    // 看历史时头部消息不会被裁掉，只做上限保护。
+    expect(viewModel.messages.length, 220);
+    expect(
+      viewModel.messages.first.content,
+      "消息 ${260 - LiveRoomViewModel.chatMessageLimit}",
+    );
+
+    await tester.tap(find.byKey(const Key("chat_back_to_latest")));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+
+    // 回到列表底部后再裁回上限。
+    expect(viewModel.messages.length, LiveRoomViewModel.chatMessageLimit);
+  });
+
+  testWidgets('chat cap trims a chunk instead of every message', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = _ChatRepository(site: site);
+    await tester.pumpWidget(buildLiveRoomPage(repository: repository));
+    await tester.pump();
+    await tester.pump();
+
+    final chatList = find.byType(ChatList);
+    final viewModel = Provider.of<LiveRoomViewModel>(
+      tester.element(chatList),
+      listen: false,
+    );
+
+    for (var index = 0; index < LiveRoomViewModel.chatMessageLimit; index++) {
+      repository.danmaku.emitChat("消息 $index");
+    }
+    await tester.pump();
+    await tester.pump();
+    expect(viewModel.messages.length, LiveRoomViewModel.chatMessageLimit);
+
+    // 上滑看历史后不会再自动跟底。
+    await tester.drag(
+      find.descendant(of: chatList, matching: find.byType(ListView)),
+      const Offset(0, 300),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key("chat_back_to_latest")), findsOneWidget);
+
+    for (
+      var index = 0;
+      index < LiveRoomViewModel.chatMessageLimitUnpinned;
+      index++
+    ) {
+      repository.danmaku.emitChat("历史 $index");
+    }
+    await tester.pump();
+    await tester.pump();
+
+    // 超过上限后一次裁掉一批，而不是每条消息都砍一条。
+    expect(
+      viewModel.messages.length,
+      inInclusiveRange(
+        LiveRoomViewModel.chatMessageLimitUnpinned -
+            LiveRoomViewModel.chatTrimChunk +
+            1,
+        LiveRoomViewModel.chatMessageLimitUnpinned,
+      ),
+    );
+    expect(find.byKey(const Key("chat_back_to_latest")), findsOneWidget);
+  });
+
   testWidgets('info control button opens the info panel', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -1042,6 +1333,18 @@ void main() {
 
     expect(find.byIcon(Icons.subtitles_off_outlined), findsOneWidget);
     expect(DanmakuSettingsStore.instance.enabled, isFalse);
+    // 底栏图标切换弹幕后给轻提示。
+    expect(find.text("弹幕已关闭"), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.subtitles_off_outlined));
+      await DBService.instance.settingsBox.flush();
+    });
+    await tester.pump();
+
+    expect(find.byIcon(Icons.subtitles_outlined), findsOneWidget);
+    expect(DanmakuSettingsStore.instance.enabled, isTrue);
+    expect(find.text("弹幕已开启"), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

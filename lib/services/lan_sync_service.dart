@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
@@ -61,10 +62,18 @@ class LanSyncService extends ChangeNotifier {
   String _pairingCode = _newPairingCode();
   static const int _maxBodyBytes = 5 * 1024 * 1024;
 
+  final StreamController<String> _receipts =
+      StreamController<String>.broadcast();
+  final Map<String, String> _pendingReceipts = <String, String>{};
+  Timer? _receiptTimer;
+
   List<LanSyncDevice> get devices => List.unmodifiable(_devices);
   List<String> get localAddresses => List.unmodifiable(_localAddresses);
   bool get running => _running;
   String? get error => _error;
+
+  /// 接收同步数据成功后的提示，页面据此弹轻提示。
+  Stream<String> get receipts => _receipts.stream;
 
   /// 配置和账号同步需要对方设备上显示的配对码。
   String get pairingCode => _pairingCode;
@@ -73,9 +82,45 @@ class LanSyncService extends ChangeNotifier {
     return (Random.secure().nextInt(9000) + 1000).toString();
   }
 
-  String get deviceName {
+  String _deviceName = "Simple Live";
+
+  String get deviceName => _deviceName;
+
+  /// Android / iOS 的 `Platform.localHostname` 固定返回 "localhost"，
+  /// 这里优先取设备机型；桌面端继续用系统主机名。
+  Future<String> _resolveDeviceName() async {
+    if (Platform.isAndroid) {
+      try {
+        final model = (await DeviceInfoPlugin().androidInfo).model.trim();
+        if (model.isNotEmpty) {
+          return model;
+        }
+      } catch (_) {
+        // 插件不可用时退回通用名称。
+      }
+      return "Android 设备";
+    }
+    if (Platform.isIOS) {
+      try {
+        final info = await DeviceInfoPlugin().iosInfo;
+        final name = info.name.trim();
+        if (name.isNotEmpty) {
+          return name;
+        }
+        final model = info.model.trim();
+        if (model.isNotEmpty) {
+          return model;
+        }
+      } catch (_) {
+        // 插件不可用时退回通用名称。
+      }
+      return "iPhone";
+    }
     final host = Platform.localHostname.trim();
-    return host.isEmpty ? "Simple Live" : host;
+    if (host.isEmpty || host.toLowerCase() == "localhost") {
+      return "Simple Live";
+    }
+    return host;
   }
 
   Future<void> start() async {
@@ -103,6 +148,11 @@ class LanSyncService extends ChangeNotifier {
     final token = ++_startToken;
     _pairingCode = _newPairingCode();
     _error = null;
+    final resolvedName = await _resolveDeviceName();
+    if (token != _startToken) {
+      return;
+    }
+    _deviceName = resolvedName;
     HttpServer? server;
     RawDatagramSocket? udp;
     try {
@@ -189,6 +239,9 @@ class LanSyncService extends ChangeNotifier {
     _starting = null;
     _broadcastTimer?.cancel();
     _broadcastTimer = null;
+    _receiptTimer?.cancel();
+    _receiptTimer = null;
+    _pendingReceipts.clear();
     final wasRunning = _running;
     _running = false;
     _udp?.close();
@@ -305,6 +358,26 @@ class LanSyncService extends ChangeNotifier {
     udp.send(utf8.encode(json.encode(data)), target, udpPort);
   }
 
+  /// 一次同步会连续请求多个接口，这里做短防抖合并成一条提示，
+  /// 避免接收端连续弹出的轻提示互相顶掉。
+  void _queueReceipt(String label, String text) {
+    _pendingReceipts[label] = text;
+    _receiptTimer?.cancel();
+    _receiptTimer = Timer(const Duration(milliseconds: 600), _flushReceipts);
+  }
+
+  void _flushReceipts() {
+    _receiptTimer = null;
+    if (_pendingReceipts.isEmpty) {
+      return;
+    }
+    final detail = _pendingReceipts.values.join("、");
+    _pendingReceipts.clear();
+    if (!_receipts.isClosed) {
+      _receipts.add("已接收同步：$detail");
+    }
+  }
+
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
     try {
@@ -348,6 +421,7 @@ class LanSyncService extends ChangeNotifier {
           if (items.isNotEmpty) {
             unawaited(FollowService.instance.refreshStatuses());
           }
+          _queueReceipt("follow", "关注 ${items.length} 条");
           await _success(response);
           return;
         }
@@ -362,6 +436,7 @@ class LanSyncService extends ChangeNotifier {
             );
           }
           FollowService.instance.load();
+          _queueReceipt("tag", "关注标签 ${items.length} 个");
           await _success(response);
           return;
         }
@@ -380,6 +455,7 @@ class LanSyncService extends ChangeNotifier {
             await DBService.instance.addOrUpdateHistory(history);
           }
           HistoryService.instance.reload();
+          _queueReceipt("history", "观看记录 ${items.length} 条");
           await _success(response);
           return;
         }
@@ -393,12 +469,17 @@ class LanSyncService extends ChangeNotifier {
             await account.setCookie(cookie);
             unawaited(account.refreshUserInfo());
           }
+          _queueReceipt(
+            "account",
+            cookie.isEmpty ? "哔哩哔哩账号（已退出）" : "哔哩哔哩账号",
+          );
           await _success(response);
           return;
         }
         if (request.uri.path == "/sync/config") {
           final data = await _readObject(request);
           await AppConfigPackage.apply(data);
+          _queueReceipt("config", "配置");
           await _success(response);
           return;
         }

@@ -114,6 +114,12 @@ class LiveRoomViewModel extends ChangeNotifier
   final List<ChatMessage> _messages = [];
   List<ChatMessage> get messages => List.unmodifiable(_messages);
 
+  /// 聊天列表是否跟在新消息（底部）。
+  ///
+  /// 用户上滑看历史时为 false：此时不裁剪头部消息，避免阅读位置被顶走；
+  /// 回到列表底部后再一次性裁回上限。
+  bool _chatPinned = true;
+
   LiveDanmaku? _liveDanmaku;
   DanmakuController? _danmakuController;
   int _online = 0;
@@ -125,6 +131,47 @@ class LiveRoomViewModel extends ChangeNotifier
   /// 聊天消息单独通知，避免每条弹幕都重建整个直播间页面。
   final ValueNotifier<int> chatRevision = ValueNotifier(0);
   Timer? _durationTimer;
+
+  /// 跟底时保留的聊天条数。
+  static const int chatMessageLimit = 200;
+
+  /// 用户看历史时允许的聊天条数；达到上限后一次裁掉 [chatTrimChunk] 条，
+  /// 避免每条新消息都把阅读位置顶走一条。
+  static const int chatMessageLimitUnpinned = 2000;
+
+  /// 看历史时一次裁掉的条数。
+  static const int chatTrimChunk = 500;
+
+  /// 聊天列表是否停在底部，由 `ChatList` 上报。
+  void setChatPinned(bool pinned) {
+    if (_disposed || _chatPinned == pinned) {
+      return;
+    }
+    _chatPinned = pinned;
+    if (pinned) {
+      _trimChat();
+    }
+  }
+
+  void _trimChat() {
+    if (_messages.length <= chatMessageLimit) {
+      return;
+    }
+    _messages.removeRange(0, _messages.length - chatMessageLimit);
+    _bumpChat();
+  }
+
+  void _appendMessage(ChatMessage message) {
+    if (_chatPinned) {
+      if (_messages.length >= chatMessageLimit) {
+        _messages.removeAt(0);
+      }
+    } else if (_messages.length >= chatMessageLimitUnpinned) {
+      _messages.removeRange(0, chatTrimChunk);
+    }
+    _messages.add(message);
+    _bumpChat();
+  }
 
   String get liveDuration => liveDurationNotifier.value;
 
@@ -458,16 +505,13 @@ class LiveRoomViewModel extends ChangeNotifier
         if (_liveSettingsStore.shouldShield(message.message)) {
           return;
         }
-        if (_messages.length >= 200) {
-          _messages.removeAt(0);
-        }
         final color = Color.fromARGB(
           255,
           message.color.r,
           message.color.g,
           message.color.b,
         );
-        _messages.add(
+        _appendMessage(
           ChatMessage(
             userName: message.userName,
             content: message.message,
@@ -479,7 +523,6 @@ class LiveRoomViewModel extends ChangeNotifier
             DanmakuContentItem(message.message, color: color),
           );
         }
-        _bumpChat();
         break;
       case LiveMessageType.online:
         _online = int.tryParse(message.data.toString()) ?? _online;
@@ -495,13 +538,9 @@ class LiveRoomViewModel extends ChangeNotifier
     if (_disposed || message.trim().isEmpty) {
       return;
     }
-    if (_messages.length >= 200) {
-      _messages.removeAt(0);
-    }
-    _messages.add(
+    _appendMessage(
       ChatMessage(userName: "系统", content: message, isSystem: true),
     );
-    _bumpChat();
   }
 
   void initDanmakuController(DanmakuController controller) {
@@ -687,6 +726,7 @@ class LiveRoomViewModel extends ChangeNotifier
     _durationTimer?.cancel();
     _durationTimer = null;
     _messages.clear();
+    _chatPinned = true;
     _bumpChat();
     _detail = null;
     _online = 0;

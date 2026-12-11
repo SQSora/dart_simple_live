@@ -13,30 +13,104 @@ class ChatList extends StatefulWidget {
 }
 
 class _ChatListState extends State<ChatList> {
+  /// 距离底部多少像素仍算“停在底部”。
+  static const double _followThreshold = 8;
+
   final ScrollController _controller = ScrollController();
   int _lastRevision = -1;
-  bool _autoScroll = true;
+  bool _follow = true;
+
+  /// “回到最新”的动画期间不改跟随状态：动画从历史位置往底部走，
+  /// 每一帧都远离底部，会把刚打开的跟随又关掉。
+  bool _returningToLatest = false;
+
+  LiveRoomViewModel? _viewModel;
+  bool _pinnedSynced = false;
 
   @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_onScroll);
-  }
-
-  void _onScroll() {
-    if (!_controller.hasClients) {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _viewModel ??= context.read<LiveRoomViewModel>();
+    if (_pinnedSynced) {
       return;
     }
-    final position = _controller.position;
-    _autoScroll = position.pixels >= position.maxScrollExtent - 48;
+    _pinnedSynced = true;
+    // 列表重新挂载时默认跟底，把视图模型的裁剪策略同步回来。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _viewModel?.setChatPinned(_follow);
+      }
+    });
   }
 
   @override
   void dispose() {
-    _controller
-      ..removeListener(_onScroll)
-      ..dispose();
+    _controller.dispose();
     super.dispose();
+  }
+
+  bool _isNearBottom(ScrollMetrics metrics) =>
+      metrics.pixels >= metrics.maxScrollExtent - _followThreshold;
+
+  /// 任何用户滚动（拖动、滚轮、触摸板、惯性）都会更新跟随状态。
+  ///
+  /// 滚轮和触摸板没有 `dragDetails`，不能只看拖动；程序化的“回到最新”动画
+  /// 由 `_returningToLatest` 屏蔽。
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        notification is! ScrollUpdateNotification ||
+        _returningToLatest) {
+      return false;
+    }
+    final delta = notification.scrollDelta;
+    if (delta == null || delta == 0) {
+      return false;
+    }
+    _setFollow(_isNearBottom(notification.metrics));
+    return false;
+  }
+
+  void _setFollow(bool follow) {
+    if (_follow == follow) {
+      return;
+    }
+    _follow = follow;
+    _viewModel?.setChatPinned(follow);
+    if (!mounted) {
+      return;
+    }
+    // 通知来自拖动 / 惯性 / 滚轮，延后一帧再重建“回到最新”按钮，
+    // 避免在滚动回调里同步 setState。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  void _jumpToBottom() {
+    if (!_controller.hasClients) {
+      return;
+    }
+    _controller.jumpTo(_controller.position.maxScrollExtent);
+  }
+
+  void _handleBackToLatest() {
+    _setFollow(true);
+    if (!_controller.hasClients) {
+      return;
+    }
+    _returningToLatest = true;
+    _controller
+        .animateTo(
+          _controller.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOut,
+        )
+        .whenComplete(() {
+          _returningToLatest = false;
+        });
   }
 
   @override
@@ -49,7 +123,7 @@ class _ChatListState extends State<ChatList> {
         final messages = viewModel.messages;
         if (messages.isEmpty) {
           _lastRevision = revision;
-          _autoScroll = true;
+          _follow = true;
           return Center(
             child: Text(
               "暂无聊天",
@@ -62,29 +136,85 @@ class _ChatListState extends State<ChatList> {
 
         if (revision != _lastRevision) {
           _lastRevision = revision;
-          if (_autoScroll) {
+          if (_follow) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (_controller.hasClients) {
-                _controller.jumpTo(_controller.position.maxScrollExtent);
+              if (mounted) {
+                _jumpToBottom();
               }
             });
           }
         }
 
-        return ListView.builder(
-          controller: _controller,
-          padding: const EdgeInsets.all(12),
-          itemCount: messages.length,
-          itemBuilder: (context, index) {
-            return ChatBubble(
-              message: messages[index],
-              fontSize: settings.chatTextSize,
-              gap: settings.chatTextGap,
-              bubbleStyle: settings.chatBubbleStyle,
-            );
-          },
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            NotificationListener<ScrollNotification>(
+              onNotification: _handleScrollNotification,
+              child: ListView.builder(
+                controller: _controller,
+                padding: const EdgeInsets.all(12),
+                itemCount: messages.length,
+                itemBuilder: (context, index) {
+                  return ChatBubble(
+                    message: messages[index],
+                    fontSize: settings.chatTextSize,
+                    gap: settings.chatTextGap,
+                    bubbleStyle: settings.chatBubbleStyle,
+                  );
+                },
+              ),
+            ),
+            if (!_follow)
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: _BackToLatestButton(onPressed: _handleBackToLatest),
+              ),
+          ],
         );
       },
+    );
+  }
+}
+
+class _BackToLatestButton extends StatelessWidget {
+  final VoidCallback onPressed;
+
+  const _BackToLatestButton({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.surfaceContainerHigh,
+      elevation: 2,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        key: const Key("chat_back_to_latest"),
+        borderRadius: BorderRadius.circular(16),
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.arrow_downward,
+                size: 16,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                "回到最新",
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

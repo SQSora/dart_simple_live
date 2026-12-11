@@ -768,4 +768,34 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets('window fullscreen back button exits window fullscreen', (
+    tester,
+  ) async {
+    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
+      return;
+    }
+    await pumpApp(tester);
+    await pushFakeLiveRoom(
+      tester,
+      displayPlatform: FakeLiveDisplayPlatform(),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.byIcon(Icons.fit_screen_outlined));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key("exit_window_fullscreen")), findsOneWidget);
+    expect(find.widgetWithText(Tab, "聊天"), findsNothing);
+
+    await tester.tap(find.byKey(const Key("exit_window_fullscreen")));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key("exit_window_fullscreen")), findsNothing);
+    expect(find.widgetWithText(Tab, "聊天"), findsOneWidget);
+
+    await popCurrentRoute(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

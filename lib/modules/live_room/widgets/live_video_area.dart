@@ -27,6 +27,7 @@ class LiveVideoArea extends StatefulWidget {
   final VoidCallback? onToggleWindowFullscreen;
   final VoidCallback? onToggleFullscreen;
   final VoidCallback? onExitFullscreen;
+  final VoidCallback? onExitWindowFullscreen;
   final VoidCallback? onEnterMiniWindow;
 
   const LiveVideoArea({
@@ -41,6 +42,7 @@ class LiveVideoArea extends StatefulWidget {
     this.onToggleWindowFullscreen,
     this.onToggleFullscreen,
     this.onExitFullscreen,
+    this.onExitWindowFullscreen,
     this.onEnterMiniWindow,
     super.key,
   });
@@ -219,6 +221,11 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
     widget.onExitFullscreen?.call();
   }
 
+  void _exitWindowFullscreen() {
+    _showControls();
+    widget.onExitWindowFullscreen?.call();
+  }
+
   void _startGesture(DragStartDetails details) {
     if (!_gestureEnabled) {
       return;
@@ -381,6 +388,16 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
     }
   }
 
+  /// 弹幕开关只出现在底栏图标上，切换后用轻提示给出反馈。
+  void _toggleDanmaku(BuildContext context, LiveRoomViewModel viewModel) {
+    viewModel.toggleDanmaku();
+    AppToast.show(
+      context,
+      viewModel.danmakuEnabled ? "弹幕已开启" : "弹幕已关闭",
+      overMedia: true,
+    );
+  }
+
   /// 底栏图标按钮的统一占位。
   ///
   /// 主题的 `materialTapTargetSize` 在 Android 上是 `padded`（可点区域会补到
@@ -443,7 +460,9 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
         right: 0,
         child: Container(
           padding: EdgeInsets.fromLTRB(
-            12 + safeInsets.left,
+            widget.isWindowFullscreen
+                ? 4 + safeInsets.left
+                : 12 + safeInsets.left,
             8 + safeInsets.top,
             60 + safeInsets.right,
             18,
@@ -455,11 +474,24 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
               colors: [Colors.black54, Colors.transparent],
             ),
           ),
-          child: Text(
-            viewModel.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontSize: 16),
+          child: Row(
+            children: [
+              if (widget.isWindowFullscreen)
+                IconButton(
+                  key: const Key("exit_window_fullscreen"),
+                  tooltip: "退出全屏",
+                  onPressed: _exitWindowFullscreen,
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                ),
+              Expanded(
+                child: Text(
+                  viewModel.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                ),
+              ),
+            ],
           ),
         ),
       );
@@ -570,7 +602,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                     : Icons.subtitles_off_outlined,
                 tooltip: "弹幕",
                 size: 24,
-                onPressed: viewModel.toggleDanmaku,
+                onPressed: () => _toggleDanmaku(context, viewModel),
               ),
             Expanded(
               child: Row(

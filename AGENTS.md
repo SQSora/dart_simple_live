@@ -30,7 +30,7 @@
 - 页面放在 `lib/modules/<feature>/`，配 `*_view_model.dart`（`ChangeNotifier` + `Provider`）。
 - 列表页继承 `lib/view_models/room_list_view_model.dart`，只实现 `fetch(page)` 即可获得刷新、分页和错误态；刷新失败要保留旧列表与分页状态。
 - 所有底部面板用 `showAppBottomPanel`（`lib/widgets/panel/app_bottom_panel.dart`），不要直接 `showModalBottomSheet`；保持“只有面板有拖拽条”的约定；内容自身带滚动容器时传 `scrollable: false`。
-- 轻提示统一用 `AppToast.show`（`lib/widgets/toast/app_toast.dart`），不要用 SnackBar；直播画面上的提示传 `overMedia: true`。
+- 轻提示统一用 `AppToast.show`（`lib/widgets/toast/app_toast.dart`），不要用 SnackBar；会压在视频画面上的提示传 `overMedia: true`（底栏刷新、弹幕开关、全屏时的定时关闭提示），面板、对话框和普通页面的提示用默认样式。
 - 页面主体统一用 `AppSafeBody` 处理左右安全区，顶部交给 `AppBar`，底部交给 `Scaffold`；不要在页面根部再套完整 `SafeArea`。
 - 除直播间外，所有页面 AppBar 统一由 `FrostedAppBar` 包裹。关注页列表非空时是例外：使用透明 AppBar + 自定义 `FrostedBar`，与标签筛选栏共用同一块背景；关注页列表用顶部内边距延伸到 AppBar / 筛选栏下方，中间不画分隔线。
 - 设置子页面使用 `FrostedListView`，把 `MediaQuery` 顶部内边距计入列表，让内容滚到 AppBar 下方并触发真实模糊；没有内容从栏下滚过的页面只保留渐变磨砂底色，不启用无意义的 `BackdropFilter`。
@@ -76,6 +76,7 @@
 ### 全屏与屏幕
 
 - 双击播放器切换全屏：手机进入 / 退出系统全屏，桌面进入 / 退出窗口全屏。
+- 窗口全屏与系统全屏的顶栏都提供返回按钮（`Icons.arrow_back`，tooltip“退出全屏”），分别退出窗口全屏和系统全屏；窗口全屏的按钮用 `exit_window_fullscreen` key，回调是 `LiveVideoArea.onExitWindowFullscreen`。
 - 系统全屏按直播画面横竖使用 Android `SENSOR_LANDSCAPE` 或 `SENSOR_PORTRAIT`，通过 `simple_live/display` 方法通道设置，退出恢复 `FULL_USER`。
 - 全屏播放保持屏幕常亮：`LiveScreenAwakePlatform` + `wakelock_plus`，只在窗口 / 系统全屏且播放或缓冲时 enable；暂停、退出全屏、切后台、页面销毁时 disable。不要同时使用 `Video(wakelock: true)`。
 - iOS 方向跟随待办：当前 iOS 仍走 `SystemChrome` 的横 / 竖方向集合，关闭自动旋转时不能像 Android 一样强制跟随；`auto_orientation_v2` 的 iOS 实现只锁 `.landscapeRight` / `.portrait`，且 2.3.7 没有 SPM 的 `Package.swift`。后续需在 iOS 原生层接 `simple_live/display` 通道，使用 `.landscape` / `.portrait` mask，并在 `Info.plist` 补 `UIInterfaceOrientationPortraitUpsideDown`。
@@ -86,8 +87,14 @@
 - 全屏时黑色背景和弹幕保持 full-bleed；视频画面与顶部 / 底部控制栏避开系统安全区和挖孔。视频画面按左右、上下两侧的较大值对称收缩，保证画面落在屏幕正中，不会因为单侧挖孔或底部导航条而偏移。Android 通过 `NormalTheme` 的 `windowLayoutInDisplayCutoutMode=shortEdges` 允许画面绘制到挖孔区，弹幕按原有边距显示、不额外避让挖孔。
 - `canvas_danmaku` 只在 `paused` 暂停、不会在 `resumed` 恢复；`LiveRoomViewModel` 监听应用生命周期并在 `resumed` 调 `resume()`。
 - `_stopDanmaku()` 只清空弹幕、停止旧连接，不置空 `DanmakuController`；`_DanmakuOverlay` 卸载时通过 `detachDanmakuController` 解除引用，避免对已销毁的 controller 调用 `updateOption`。
-- 弹幕设置包括字号、透明度、速度、显示区域、字体粗细、上下边距和关键词屏蔽（支持 `/正则/`）。总开关就是“弹幕设置”里的“默认开关”；弹幕图标开关只在横屏或全屏的底栏显示，位于直播时长右侧，图标用 `Icons.speaker_notes_outlined` / `Icons.speaker_notes_off_outlined`（字号 20）。直播时长用等宽数字（`FontFeature.tabularFigures`）并预留最小宽度，数字变化时右侧图标不会跟着移动；内嵌播放区的小窗按钮用 `Icons.picture_in_picture_alt_outlined`，和全屏按钮视觉重量一致。
+- 弹幕设置包括字号、透明度、速度、显示区域、字体粗细、上下边距和关键词屏蔽（支持 `/正则/`）。总开关就是“弹幕设置”里的“默认开关”；弹幕图标开关只在横屏或全屏的底栏显示，位于直播时长右侧，图标用 `Icons.subtitles_outlined` / `Icons.subtitles_off_outlined`（字号 24），切换后用 `AppToast.show` 轻提示“弹幕已开启 / 弹幕已关闭”（`overMedia: true`），“默认开关”不额外提示。直播时长用等宽数字（`FontFeature.tabularFigures`）并预留最小宽度，数字变化时右侧图标不会跟着移动；内嵌播放区的小窗按钮用 `Icons.picture_in_picture_alt_outlined`，和全屏按钮视觉重量一致。
 - 斗鱼播放地址带 `expire`，`LivePlaybackController` 会在过期前自动重新拉取；失败时先重试、再换线、最后重新拉房间详情。
+
+### 聊天区
+
+- 聊天列表默认跟在新消息底部；用户上滑看历史后不再自动滚动，右下角出现“回到最新”胶囊按钮（`chat_back_to_latest`），点击后才回到底部并恢复跟随。
+- 跟随状态由任何用户滚动更新（拖动、鼠标滚轮、触摸板和惯性滚动都算），不能只看 `dragDetails` 或正向 `scrollDelta`；“回到最新”的动画期间用 `_returningToLatest` 屏蔽，避免动画第一帧又把跟随关掉。
+- 看历史时 `LiveRoomViewModel.setChatPinned(false)` 把聊天上限放宽到 2000 条，达到上限后一次裁掉 500 条；回到列表底部后再一次性裁回 200 条，避免每条新消息都把阅读位置顶走。
 
 ### 定时关闭
 
@@ -107,7 +114,9 @@
 - `LiveRoomSettingsStore.pipOnBackground`（键 `LiveRoomPipOnBackground`，默认关）控制切到后台自动进入小窗；`pipShowDanmaku`（键 `LiveRoomPipShowDanmaku`，默认开）控制小窗内的弹幕。
 - 形态按平台区分：Android 使用系统 PiP（`supportsPictureInPicture` + `MainActivity` 的 `simple_live/mini_window` 通道）；桌面使用 `window_manager` 缩小为置顶迷你窗口；iOS 暂不支持，设置项隐藏。桌面按需求只保留手动入口。
 - 设置入口有两处：我的 → 直播间设置，以及直播间“设置”Tab 的“小窗播放”分组；播放器控制栏另有手动小窗按钮，竖屏、横屏、全屏都显示。
-- 自动进入条件：设置开启、已有视频、非未开播 / 无错误、不在窗口 / 系统全屏，并且当前不在小窗中。Android 12+ 用 `setAutoEnterEnabled`，低版本在 `onUserLeaveHint` 兜底。
+- 自动进入条件：设置开启、已有视频、非未开播 / 无错误，并且当前不在小窗中；内嵌、窗口全屏、系统全屏都允许进入。Android 12+ 用 `setAutoEnterEnabled` 负责直接回桌面的平滑过渡，`onUserLeaveHint` / `onStop` 再兜底“先进多任务再回桌面”的路径（Activity 已停止时系统会拒绝，失败就按普通后台处理）。`pipJustExited` 防止关闭小窗后又立刻被拉起，息屏时不进入。
+- 直播间 `dispose()` 必须先 `setAutoEnter(enabled: false)` 再释放平台实现：自动进入是 Activity 级状态，不在离开直播间时关闭，之后在首页或其它页面切后台也会被拉进画中画（窗口里显示的是普通页面）。
+- 从画中画展开回应用时保持离开前的布局：系统全屏仍在全屏，内嵌仍在内嵌；`_displayMode` 不在小窗期间改变，展开后按当前布局重新落一次方向与沉浸式全屏，小窗期间不持有屏幕常亮。桌面端维持“小窗结束回到内嵌页面”的既有约定。
 - Android `PictureInPictureParams` 使用直播流的 16:9 / 9:16 和视频区域 `sourceRectHint`，不添加自定义播放 / 暂停 action；小窗的关闭按钮由系统画中画提供，不能隐藏。
 - 关闭小窗（系统 X）视为停止：暂停播放并停止 `PlaybackService`；展开小窗回应用则继续播放。判定靠画中画退出后的生命周期事件：画中画内部是 `inactive`，展开会回到 `resumed`，关闭会走到 `hidden` / `paused`；不要用固定延时猜，平台通道事件可能比生命周期晚到，此时 `lifecycleState` 已是 `resumed`，按展开处理。小窗期间锁屏不算关闭，仍按“后台继续播放”工作。
 - 进入小窗后页面只渲染 `LiveMiniView`（视频 + 可选弹幕），弹幕字号与上下边距按窗口宽度缩放；`LiveVideoArea` 的 `pauseUponEnteringBackgroundMode` 同时参考 `miniWindowArmed`，避免进小窗时被 media_kit 暂停。
@@ -150,6 +159,8 @@
 - 导入通过 `showImportModePanel` 底部面板选择合并或覆盖：完整备份保留多标签关系，原版数组只能写入第一个标签，无标签统一写“全部”；备份中没有关注或标签时，覆盖模式不会清空本机数据。
 - 同名标签按标签名合并（`DBService.mergeFollowTag`），不同设备创建的同名标签不会重复；id 冲突时给远端标签重新分配 id。
 - 局域网同步沿用原版 UDP `23235`、HTTP `23234` 和 `/sync/follow|tag|history|config`、`/sync/account/bilibili` 接口；同步配置和账号时，发送方需输入接收方页面显示的 4 位配对码。同步服务仅在局域网同步页面打开期间运行，退出页面即停止，双方需保持页面打开。
+- 设备名在 Android / iOS 上用 `device_info_plus` 取机型 / 设备名（`Platform.localHostname` 在 Android 上固定返回 `localhost`），桌面端仍用系统主机名；服务启动时解析一次并缓存。
+- 接收端写入成功后通过 `LanSyncService.receipts` 在同步页用 `AppToast.show` 提示收到的内容；一次同步会连续请求多个接口，服务里做 600ms 防抖合并成一条，避免多条轻提示互相顶掉，`stop()` 时要取消防抖并清空缓冲。
 - 账号 Cookie 存在 `settingsBox` 的 `BilibiliCookie`、`DouyinCookie`，登录后注入对应站点。
 
 ## 构建与依赖

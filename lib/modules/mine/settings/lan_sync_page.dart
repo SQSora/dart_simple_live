@@ -17,9 +17,18 @@ class LanSyncPage extends StatefulWidget {
 }
 
 class _LanSyncPageState extends State<LanSyncPage> {
+  StreamSubscription<String>? _receiptSubscription;
+
   @override
   void initState() {
     super.initState();
+    // 被同步的一方也要有反馈：服务把一次同步的多个接口合并成一条提示。
+    _receiptSubscription = LanSyncService.instance.receipts.listen((message) {
+      if (!mounted) {
+        return;
+      }
+      AppToast.show(context, message);
+    });
     unawaited(_start());
   }
 
@@ -29,6 +38,8 @@ class _LanSyncPageState extends State<LanSyncPage> {
 
   @override
   void dispose() {
+    unawaited(_receiptSubscription?.cancel());
+    _receiptSubscription = null;
     unawaited(LanSyncService.instance.stop());
     super.dispose();
   }

@@ -75,6 +75,7 @@ void main() {
     required FakeBackgroundPlaybackPlatform background,
     FakeLiveRoomRepository? repository,
     FakeLiveDisplayPlatform? displayPlatform,
+    FakeLiveScreenAwakePlatform? screenAwakePlatform,
   }) {
     final fakeRepository = repository ?? FakeLiveRoomRepository(site: site);
     return testApp(
@@ -86,7 +87,8 @@ void main() {
         playback: playback,
         displayPlatform: displayPlatform ?? FakeLiveDisplayPlatform(),
         gesturePlatform: FakeLiveGesturePlatform(),
-        screenAwakePlatform: FakeLiveScreenAwakePlatform(),
+        screenAwakePlatform:
+            screenAwakePlatform ?? FakeLiveScreenAwakePlatform(),
         backgroundPlaybackPlatform: background,
         miniWindowPlatform: platform,
       ),
@@ -255,6 +257,102 @@ void main() {
 
     expect(find.byIcon(Icons.picture_in_picture_alt_outlined), findsOneWidget);
     expect(find.byIcon(Icons.subtitles_outlined), findsOneWidget);
+  });
+
+  testWidgets("auto enter stays armed in system fullscreen and returns", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    final display = FakeLiveDisplayPlatform();
+    final screenAwake = FakeLiveScreenAwakePlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+        displayPlatform: display,
+        screenAwakePlatform: screenAwake,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.runAsync(() async {
+      LiveRoomSettingsStore.instance.setPipOnBackground(true);
+    });
+    await tester.pump();
+    expect(platform.autoEnterEnabled, isTrue);
+
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 系统全屏下仍然保持自动进入小窗。
+    expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+    expect(platform.autoEnterEnabled, isTrue);
+    expect(screenAwake.enabled, isTrue);
+
+    platform.emitActive(true);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key("live_mini_view")), findsOneWidget);
+    // 小窗期间不再持有屏幕常亮。
+    expect(screenAwake.enabled, isFalse);
+
+    platform.emitActive(false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 展开回应用后回到原来的全屏布局，并重新落一次全屏状态。
+    expect(find.byKey(const Key("live_mini_view")), findsNothing);
+    expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+    expect(display.enterSystemFullscreenCount, greaterThanOrEqualTo(2));
+    expect(platform.autoEnterEnabled, isTrue);
+  });
+
+  testWidgets("leaving the room disarms auto enter", (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = FakeLiveRoomRepository(site: site);
+    final playback = createPlayback(repository);
+    final platform = FakeLiveMiniWindowPlatform();
+    final background = FakeBackgroundPlaybackPlatform();
+    addTearDown(playback.dispose);
+
+    await tester.pumpWidget(
+      buildPage(
+        platform: platform,
+        playback: playback,
+        background: background,
+        repository: repository,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.runAsync(() async {
+      LiveRoomSettingsStore.instance.setPipOnBackground(true);
+    });
+    await tester.pump();
+    expect(platform.autoEnterEnabled, isTrue);
+
+    // 退出直播间后不能在其它页面切后台时继续进入画中画。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(platform.autoEnterEnabled, isFalse);
   });
 
   testWidgets("window fullscreen keeps the mini button available", (
