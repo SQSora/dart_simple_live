@@ -182,11 +182,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> {
           return;
         }
         // 定时关闭弹窗可能出现在全屏播放中，这条提示会压在画面上。
-        AppToast.show(
-          context,
-          "本次直播间的定时关闭已停止",
-          overMedia: true,
-        );
+        AppToast.show(context, "本次直播间的定时关闭已停止", overMedia: true);
         break;
       case LiveRoomAutoExitAction.delay:
         _viewModel.beginDelay();
@@ -281,7 +277,6 @@ class _LiveRoomPageBody extends StatefulWidget {
 
 class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const String _sidePanelWidthKey = "LiveRoomSidePanelWidth";
   static const double _defaultSidePanelWidth = 300;
   static const double _minSidePanelWidth = 240;
   static const double _maxSidePanelWidth = 480;
@@ -330,7 +325,9 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     );
     unawaited(_initMiniWindowSupport());
     WidgetsBinding.instance.addObserver(this);
-    final stored = DBService.instance.settingsBox.get(_sidePanelWidthKey);
+    final stored = DBService.instance.settingsBox.get(
+      LiveRoomSettingsStore.sidePanelWidthKey,
+    );
     if (stored is num) {
       _sidePanelWidth = stored.toDouble().clamp(
         _minSidePanelWidth,
@@ -518,7 +515,10 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
 
   void _saveSidePanelWidth() {
     unawaited(
-      DBService.instance.settingsBox.put(_sidePanelWidthKey, _sidePanelWidth),
+      DBService.instance.settingsBox.put(
+        LiveRoomSettingsStore.sidePanelWidthKey,
+        _sidePanelWidth,
+      ),
     );
   }
 

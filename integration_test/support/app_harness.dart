@@ -83,15 +83,28 @@ Future<void> closeIntegrationApp() async {
 }
 
 Future<void> pumpApp(WidgetTester tester) async {
+  // appNavigatorKey 是全局 GlobalKey：同一帧替换根组件时，Flutter 会把旧 Navigator
+  // 连同路由栈一起 reparent 到新树，"重启"其实没有重启（页面状态和压栈页面都还在）。
+  // 先卸载一帧让 key 释放，再挂载新应用，这样才等价于冷启动。
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump();
   await tester.pumpWidget(MyApp(key: UniqueKey()));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }
 
 Future<void> openMineTab(WidgetTester tester) async {
-  final mine = find.text("设置");
-  expect(mine, findsWidgets);
-  await tester.tap(mine.first);
+  // 只在导航栏里找「设置」：MinePage 的 AppBar 标题也叫「设置」，
+  // 命中 AppBar 时点击不会切 Tab，会静默失败。
+  final entry = find.descendant(
+    of: find.byWidgetPredicate((widget) {
+      return widget is NavigationBar || widget is NavigationRail;
+    }),
+    matching: find.text("设置"),
+  );
+  expect(entry, findsOneWidget);
+  await tester.tap(entry);
+  await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
   expect(find.text("深色模式"), findsOneWidget);
 }

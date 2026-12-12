@@ -27,6 +27,9 @@ class LiveRoomSettingsStore extends ChangeNotifier {
   static const String chatBubbleStyleKey = "LiveRoomChatBubbleStyle";
   static const String shieldKeywordsKey = "LiveRoomShieldKeywords";
 
+  /// 直播间横屏右侧栏宽度，由页面在拖动分隔条时写入。
+  static const String sidePanelWidthKey = "LiveRoomSidePanelWidth";
+
   Box? _box;
 
   bool _hardwareDecode = true;

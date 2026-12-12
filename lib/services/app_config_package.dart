@@ -8,22 +8,20 @@ import 'package:simple_live_app/services/theme_settings_store.dart';
 
 /// 可随备份导入导出的设备配置白名单。
 class AppConfigPackage {
-  static const String liveRoomSidePanelWidthKey = "LiveRoomSidePanelWidth";
-
   static const List<String> keys = [
     ThemeSettingsStore.seedColorKey,
     ThemeSettingsStore.themeModeKey,
     ThemeSettingsStore.frostedBarsKey,
     HomeSettingsStore.tabOrderKey,
     HomeSettingsStore.platformOrderKey,
-    "DanmuEnable",
-    "DanmuArea",
-    "DanmuOpacity",
-    "DanmuSize",
-    "DanmuFontWeight",
-    "DanmuSpeed",
-    "DanmuTopMargin",
-    "DanmuBottomMargin",
+    DanmakuSettingsStore.enabledKey,
+    DanmakuSettingsStore.areaKey,
+    DanmakuSettingsStore.opacityKey,
+    DanmakuSettingsStore.fontSizeKey,
+    DanmakuSettingsStore.fontWeightKey,
+    DanmakuSettingsStore.durationKey,
+    DanmakuSettingsStore.topMarginKey,
+    DanmakuSettingsStore.bottomMarginKey,
     AutoExitSettingsStore.enabledKey,
     AutoExitSettingsStore.durationKey,
     AutoExitSettingsStore.roomDurationKey,
@@ -41,7 +39,7 @@ class AppConfigPackage {
     LiveRoomSettingsStore.chatTextGapKey,
     LiveRoomSettingsStore.chatBubbleStyleKey,
     LiveRoomSettingsStore.shieldKeywordsKey,
-    liveRoomSidePanelWidthKey,
+    LiveRoomSettingsStore.sidePanelWidthKey,
     FollowService.sortModeKey,
     FollowService.statusConcurrencyKey,
     FollowService.showReplayKey,

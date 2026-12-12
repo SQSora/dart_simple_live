@@ -247,18 +247,21 @@ void main() {
     expect(httpsController.currentUrl, "https://example.com/live.flv");
     httpsController.dispose();
 
+    await scrollTo(tester, find.text("画面尺寸"));
     await tester.tap(find.text("画面尺寸"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("16:9"));
     await tester.pumpAndSettle();
     expect(store.scaleMode, 3);
 
+    await scrollTo(tester, find.text("默认清晰度"));
     await tester.tap(find.text("默认清晰度"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("最高"));
     await tester.pumpAndSettle();
     expect(store.qualityLevel, 2);
 
+    await scrollTo(tester, find.text("数据网络清晰度"));
     await tester.tap(find.text("数据网络清晰度"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("最低"));
@@ -776,10 +779,7 @@ void main() {
       return;
     }
     await pumpApp(tester);
-    await pushFakeLiveRoom(
-      tester,
-      displayPlatform: FakeLiveDisplayPlatform(),
-    );
+    await pushFakeLiveRoom(tester, displayPlatform: FakeLiveDisplayPlatform());
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.tap(find.byIcon(Icons.fit_screen_outlined));
