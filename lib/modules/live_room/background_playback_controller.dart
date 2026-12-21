@@ -18,7 +18,7 @@ class BackgroundPlaybackController {
     required this.platform,
     this.onNotificationPermissionDenied,
   }) {
-    playback.addListener(_scheduleSync);
+    playback.addListener(_onPlaybackChanged);
     viewModel.addListener(_scheduleSync);
     settings.addListener(_scheduleSync);
     _commandSubscription = platform.commands.listen(_handleCommand);
@@ -47,6 +47,7 @@ class BackgroundPlaybackController {
   bool _starting = false;
   bool _notificationDenied = false;
   bool _permissionDeniedNotified = false;
+  bool _pausedBySystemAudio = false;
 
   String? _lastTitle;
   String? _lastSubtitle;
@@ -54,6 +55,13 @@ class BackgroundPlaybackController {
 
   void _scheduleSync() {
     unawaited(sync());
+  }
+
+  void _onPlaybackChanged() {
+    if (playback.playing) {
+      _pausedBySystemAudio = false;
+    }
+    _scheduleSync();
   }
 
   @visibleForTesting
@@ -181,6 +189,7 @@ class BackgroundPlaybackController {
 
   Future<bool> pauseForAutoExit() async {
     final wasPlaying = _serviceStarted && playback.playing;
+    _pausedBySystemAudio = false;
     if (wasPlaying) {
       try {
         await playback.player?.pause();
@@ -216,17 +225,37 @@ class BackgroundPlaybackController {
         }
         break;
       case "pause":
+        _pausedBySystemAudio = false;
         if (playback.playing) {
           playback.togglePlay();
         }
         break;
       case "stop":
+        _pausedBySystemAudio = false;
         unawaited(_stopPlayback());
+        break;
+      case "systemAudioBegin":
+        // 画中画共存模式下不持有焦点，由原生侧监听音频模式通知系统音频占用。
+        if (playback.playing && playback.error == null) {
+          _pausedBySystemAudio = true;
+          playback.togglePlay();
+        }
+        break;
+      case "systemAudioEnd":
+        if (_pausedBySystemAudio &&
+            !playback.playing &&
+            playback.error == null) {
+          _pausedBySystemAudio = false;
+          playback.togglePlay();
+        } else if (!_pausedBySystemAudio || playback.playing) {
+          _pausedBySystemAudio = false;
+        }
         break;
     }
   }
 
   Future<void> _stopPlayback() async {
+    _pausedBySystemAudio = false;
     if (playback.playing) {
       playback.togglePlay();
     }
@@ -238,7 +267,7 @@ class BackgroundPlaybackController {
       return;
     }
     _disposed = true;
-    playback.removeListener(_scheduleSync);
+    playback.removeListener(_onPlaybackChanged);
     viewModel.removeListener(_scheduleSync);
     settings.removeListener(_scheduleSync);
     _lifecycleListener?.dispose();

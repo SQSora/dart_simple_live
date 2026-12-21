@@ -142,6 +142,58 @@ void main() {
 
     fixture.dispose();
   });
+
+  test("system audio pause command pauses and resumes PiP playback", () async {
+    final fixture = _createFixture();
+    final platform = fixture.platform;
+    final playback = fixture.playback;
+
+    playback.setPlaying(true);
+    await fixture.controller.sync();
+    expect(platform.startCount, 1);
+
+    platform.emitCommand("systemAudioBegin");
+    await Future<void>.delayed(Duration.zero);
+    expect(playback.playing, isFalse);
+    await fixture.controller.sync();
+
+    platform.emitCommand("systemAudioEnd");
+    await Future<void>.delayed(Duration.zero);
+    expect(playback.playing, isTrue);
+
+    fixture.dispose();
+  });
+
+  test("system audio end does not resume a manual pause", () async {
+    final fixture = _createFixture();
+    final platform = fixture.platform;
+    final playback = fixture.playback;
+
+    playback.setPlaying(true);
+    await fixture.controller.sync();
+
+    platform.emitCommand("systemAudioBegin");
+    await Future<void>.delayed(Duration.zero);
+    expect(playback.playing, isFalse);
+
+    // 用户在语音期间手动继续播放，随后语音结束不能再反向暂停。
+    playback.setPlaying(true);
+    await fixture.controller.sync();
+    platform.emitCommand("systemAudioEnd");
+    await Future<void>.delayed(Duration.zero);
+    expect(playback.playing, isTrue);
+
+    // 用户主动暂停后，系统音频结束不能把直播恢复。
+    playback.setPlaying(false);
+    await fixture.controller.sync();
+    platform.emitCommand("systemAudioBegin");
+    await Future<void>.delayed(Duration.zero);
+    platform.emitCommand("systemAudioEnd");
+    await Future<void>.delayed(Duration.zero);
+    expect(playback.playing, isFalse);
+
+    fixture.dispose();
+  });
 }
 
 class _Fixture {

@@ -1,7 +1,7 @@
 name: simple_live_app
 description: "Simple Live"
 publish_to: 'none'
-version: 26.12.12+261212
+version: 26.12.21+261221
 
 environment:
   sdk: ^3.12.2
@@ -26,7 +26,7 @@ dependencies:
   canvas_danmaku: ^0.2.7 # 弹幕渲染
   window_manager: ^0.5.2 # 桌面窗口管理与窗口全屏
   screen_brightness: ^2.1.7 # 直播亮度手势
-  wakelock_plus: ^1.5.2 # 全屏播放屏幕常亮
+  wakelock_plus: ^1.5.2 # 播放期间屏幕常亮
   volume_controller: ^3.4.0 # 直播音量手势
   file_picker: ^10.3.10 # 导入/导出文件选择
   qr_flutter: ^4.1.0 # 哔哩哔哩扫码登录二维码

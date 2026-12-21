@@ -8,9 +8,12 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
@@ -37,6 +40,23 @@ class MainActivity : FlutterActivity() {
 
     /// 刚退出画中画（展开或关闭）时置位，避免关闭小窗后立刻又被拉起来。
     private var pipJustExited = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager: AudioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    private var audioModeWatchActive = false
+    private var audioModeListener: AudioManager.OnModeChangedListener? = null
+    private var systemAudioSuspended = false
+    private val audioModePoll = object : Runnable {
+        override fun run() {
+            if (!audioModeWatchActive) {
+                return
+            }
+            evaluateAudioMode(audioManager.mode)
+            mainHandler.postDelayed(this, 400)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -195,8 +215,73 @@ class MainActivity : FlutterActivity() {
         if (!isInPictureInPictureMode) {
             pipJustExited = true
         }
+        PlaybackService.setPipActive(isInPictureInPictureMode)
+        if (isInPictureInPictureMode) {
+            startAudioModeWatch()
+        } else {
+            stopAudioModeWatch()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             miniWindowChannel?.invokeMethod("activeChanged", isInPictureInPictureMode)
+        }
+    }
+
+    private fun startAudioModeWatch() {
+        if (audioModeWatchActive) {
+            return
+        }
+        audioModeWatchActive = true
+        systemAudioSuspended = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener { mode ->
+                evaluateAudioMode(mode)
+            }
+            audioModeListener = listener
+            audioManager.addOnModeChangedListener(mainExecutor, listener)
+        }
+        evaluateAudioMode(audioManager.mode)
+        mainHandler.postDelayed(audioModePoll, 400)
+    }
+
+    private fun stopAudioModeWatch() {
+        if (!audioModeWatchActive) {
+            return
+        }
+        audioModeWatchActive = false
+        mainHandler.removeCallbacks(audioModePoll)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioModeListener?.let {
+                audioManager.removeOnModeChangedListener(it)
+            }
+        }
+        audioModeListener = null
+        if (systemAudioSuspended) {
+            systemAudioSuspended = false
+            if (audioManager.mode == AudioManager.MODE_NORMAL) {
+                sendBackgroundCommand("systemAudioEnd")
+            }
+        }
+    }
+
+    private fun evaluateAudioMode(mode: Int) {
+        if (!audioModeWatchActive) {
+            return
+        }
+        val blocking = mode != AudioManager.MODE_NORMAL
+        if (blocking && !systemAudioSuspended) {
+            systemAudioSuspended = true
+            sendBackgroundCommand("systemAudioBegin")
+        } else if (!blocking && systemAudioSuspended) {
+            systemAudioSuspended = false
+            sendBackgroundCommand("systemAudioEnd")
+        }
+    }
+
+    private fun sendBackgroundCommand(command: String) {
+        try {
+            backgroundPlaybackChannel?.invokeMethod("command", command)
+        } catch (_: Exception) {
+            // Flutter 引擎已销毁时忽略模式同步。
         }
     }
 
@@ -215,6 +300,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopAudioModeWatch()
         if (backgroundPlaybackChannel != null) {
             stopService(Intent(this, PlaybackService::class.java))
             backgroundPlaybackChannel = null

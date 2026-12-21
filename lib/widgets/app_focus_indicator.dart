@@ -379,16 +379,23 @@ class _AppFocusIndicatorState extends State<AppFocusIndicator>
     }
 
     final start = viewport.getOffsetToReveal(renderObject, 0.0).offset;
-    final end = viewport.getOffsetToReveal(renderObject, 1.0).offset;
     final padding = _focusScrollPadding(context);
 
+    // getOffsetToReveal 会扣除固定在顶部的 sliver，适合判断顶部遮挡；
+    // 底部则直接取当前布局中的真实位置，避免底部导航栏遮挡最后一行。
     final itemTop = start - position.pixels;
-    final itemBottom = position.viewportDimension + (end - position.pixels);
+    final actualTop = _offsetInViewport(renderObject, viewport)?.dy;
+    final itemBottom = actualTop == null
+        ? position.viewportDimension +
+              (viewport.getOffsetToReveal(renderObject, 1.0).offset -
+                  position.pixels)
+        : actualTop + renderObject.size.height;
     double? target;
     if (itemTop < padding.top) {
       target = start - padding.top;
     } else if (itemBottom > position.viewportDimension - padding.bottom) {
-      target = end + padding.bottom;
+      target = position.pixels + itemBottom -
+          (position.viewportDimension - padding.bottom);
     }
     if (target == null || !target.isFinite) {
       return;
@@ -399,6 +406,16 @@ class _AppFocusIndicatorState extends State<AppFocusIndicator>
       target.clamp(position.minScrollExtent, position.maxScrollExtent),
     );
     _revealingFocus = false;
+  }
+
+  Offset? _offsetInViewport(
+    RenderBox renderObject,
+    RenderAbstractViewport viewport,
+  ) {
+    if (viewport is! RenderBox) {
+      return null;
+    }
+    return renderObject.localToGlobal(Offset.zero, ancestor: viewport);
   }
 
   bool _isFocusVisible(BuildContext context) {
@@ -425,10 +442,14 @@ class _AppFocusIndicatorState extends State<AppFocusIndicator>
     }
 
     final start = viewport.getOffsetToReveal(renderObject, 0.0).offset;
-    final end = viewport.getOffsetToReveal(renderObject, 1.0).offset;
     final padding = _focusScrollPadding(context);
     final itemTop = start - position.pixels;
-    final itemBottom = position.viewportDimension + (end - position.pixels);
+    final actualTop = _offsetInViewport(renderObject, viewport)?.dy;
+    final itemBottom = actualTop == null
+        ? position.viewportDimension +
+              (viewport.getOffsetToReveal(renderObject, 1.0).offset -
+                  position.pixels)
+        : actualTop + renderObject.size.height;
     return itemTop >= padding.top - 0.5 &&
         itemBottom <= position.viewportDimension - padding.bottom + 0.5;
   }

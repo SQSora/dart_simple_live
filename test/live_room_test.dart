@@ -102,6 +102,18 @@ class _ChatDanmaku extends LiveDanmaku {
       ),
     );
   }
+
+  void emitOnline(int online) {
+    onMessage?.call(
+      LiveMessage(
+        type: LiveMessageType.online,
+        data: online,
+        userName: "",
+        message: "",
+        color: LiveMessageColor.white,
+      ),
+    );
+  }
 }
 
 class _ChatRepository extends FakeLiveRoomRepository {
@@ -676,7 +688,7 @@ void main() {
     expect(display.lastOrientation, LiveFullscreenOrientation.sensorLandscape);
   });
 
-  testWidgets('fullscreen keeps screen awake only while playing', (
+  testWidgets('inline and fullscreen keep screen awake while playing', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(900, 600);
@@ -702,7 +714,8 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(awake.enabled, isFalse);
+    expect(awake.enabled, isTrue);
+    expect(awake.enableCount, 1);
 
     await tester.tap(find.byIcon(Icons.fit_screen_outlined));
     await tester.pump();
@@ -731,10 +744,10 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.fit_screen_rounded));
     await tester.pump();
-    expect(awake.enabled, isFalse);
+    expect(awake.enabled, isTrue);
   });
 
-  testWidgets('system fullscreen keeps screen awake and releases on exit', (
+  testWidgets('system fullscreen keeps screen awake after exit while playing', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 800);
@@ -766,6 +779,10 @@ void main() {
     expect(awake.enabled, isTrue);
 
     await tester.tap(find.byIcon(Icons.fullscreen_exit));
+    await tester.pump();
+    expect(awake.enabled, isTrue);
+
+    playback.setPlaying(false);
     await tester.pump();
     expect(awake.enabled, isFalse);
   });
@@ -1200,6 +1217,30 @@ void main() {
     expect(viewModel.messages.length, LiveRoomViewModel.chatMessageLimit);
   });
 
+  testWidgets('danmaku online sentinel does not overwrite real popularity', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repository = _ChatRepository(site: site);
+    await tester.pumpWidget(buildLiveRoomPage(repository: repository));
+    await tester.pump();
+    await tester.pump();
+
+    final viewModel = Provider.of<LiveRoomViewModel>(
+      tester.element(find.byType(ChatList)),
+      listen: false,
+    );
+    expect(viewModel.online, 12345);
+
+    repository.danmaku.emitOnline(1);
+    await tester.pump();
+
+    expect(viewModel.online, 12345);
+  });
+
   testWidgets('chat cap trims a chunk instead of every message', (tester) async {
     tester.view.physicalSize = const Size(400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -1299,7 +1340,7 @@ void main() {
     expect(find.text("滚动速度"), findsOneWidget);
   });
 
-  testWidgets('fullscreen puts the danmaku switch right of the live time', (
+  testWidgets('fullscreen puts the danmaku switch left of the live time', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(900, 600);
@@ -1319,11 +1360,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // 全屏复用同一个图标开关，只是挪到直播时长右侧。
+    // 全屏复用同一个图标开关，位于直播时长左侧。
     final time = tester.getRect(find.text("直播中"));
     final toggle = find.byIcon(Icons.subtitles_outlined);
     expect(toggle, findsOneWidget);
-    expect(tester.getRect(toggle).left, greaterThanOrEqualTo(time.right));
+    expect(tester.getRect(toggle).right, lessThanOrEqualTo(time.left));
 
     await tester.runAsync(() async {
       await tester.tap(toggle);
@@ -1345,6 +1386,65 @@ void main() {
     expect(find.byIcon(Icons.subtitles_outlined), findsOneWidget);
     expect(DanmakuSettingsStore.instance.enabled, isTrue);
     expect(find.text("弹幕已开启"), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('live time changes do not shift the danmaku switch', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      buildLiveRoomPage(
+        displayPlatform: FakeLiveDisplayPlatform(
+          supportsWindowFullscreen: false,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final viewModel = Provider.of<LiveRoomViewModel>(
+      tester.element(find.byType(LiveVideoArea)),
+      listen: false,
+    );
+    final toggle = find.byIcon(Icons.subtitles_outlined);
+    expect(toggle, findsOneWidget);
+
+    viewModel.liveDurationNotifier.value = "00:00:09";
+    await tester.pump();
+    final baselineLeft = tester.getRect(toggle).left;
+
+    for (final value in [
+      "00:00:10",
+      "11:11:11",
+      "88:88:88",
+      "08:59:59",
+      "09:59:59",
+      "10:00:00",
+      "99:59:59",
+    ]) {
+      viewModel.liveDurationNotifier.value = value;
+      await tester.pump();
+      expect(
+        tester.getRect(toggle).left,
+        closeTo(baselineLeft, 0.01),
+        reason: "直播时长 $value 变化后弹幕开关不应位移",
+      );
+    }
+
+    // 字符数增加允许变宽，只验证布局仍正常。
+    viewModel.liveDurationNotifier.value = "100:00:00";
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    viewModel.liveDurationNotifier.value = "直播中";
+    await tester.pump();
     expect(tester.takeException(), isNull);
   });
 

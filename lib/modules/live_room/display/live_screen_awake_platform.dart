@@ -2,7 +2,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 /// 直播间屏幕常亮的平台行为。
 ///
-/// 只在全屏且真正播放时启用；测试可以注入假实现，避免调用原生插件。
+/// 前台播放（内嵌、窗口全屏或系统全屏）且真正播放时启用；
+/// 测试可以注入假实现，避免调用原生插件。
 abstract interface class LiveScreenAwakePlatform {
   Future<void> enable();
 

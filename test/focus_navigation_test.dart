@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_live_app/app/home_tabs.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
+import 'package:simple_live_app/modules/category/category_section.dart';
 import 'package:simple_live_app/modules/follow/follow_filter_bar.dart';
 import 'package:simple_live_app/modules/follow/follow_page.dart';
 import 'package:simple_live_app/modules/indexed/indexed_page.dart';
@@ -13,8 +14,18 @@ import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/home_settings_store.dart';
 import 'package:simple_live_app/widgets/room_card.dart';
+import 'package:simple_live_core/simple_live_core.dart';
 
 import 'test_helpers.dart';
+
+class _FakeCategoryLiveSite extends LiveSite {
+  _FakeCategoryLiveSite(this.categories);
+
+  final List<LiveCategory> categories;
+
+  @override
+  Future<List<LiveCategory>> getCategores() async => categories;
+}
 
 void main() {
   setUpAll(() async {
@@ -70,6 +81,79 @@ void main() {
       }
     }
 
+    expect(reachedNavigation, isTrue);
+  });
+
+  testWidgets("category page reaches bottom navigation with arrow keys", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final originalSite = Sites.allSites["bilibili"]!;
+    addTearDown(() {
+      Sites.allSites["bilibili"] = originalSite;
+    });
+    Sites.allSites["bilibili"] = Site(
+      id: originalSite.id,
+      name: originalSite.name,
+      shortName: originalSite.shortName,
+      liveSite: _FakeCategoryLiveSite(
+        List.generate(
+          5,
+          (section) => LiveCategory(
+            id: "cat_$section",
+            name: "分类$section",
+            children: List.generate(
+              18,
+              (index) => LiveSubCategory(
+                id: "${section}_$index",
+                name: "子分类$section-$index",
+                parentId: "cat_$section",
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(testApp(const IndexedPage()));
+    await tester.pumpAndSettle();
+
+    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    final categoryIndex = HomeSettingsStore.instance.tabOrder.indexOf(
+      HomeTab.category,
+    );
+    bar.onDestinationSelected!(categoryIndex);
+    await tester.pumpAndSettle();
+
+    expect(find.text("分类0"), findsOneWidget);
+
+    var focusedContent = false;
+    for (var i = 0; i < 24; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus?.context?.findAncestorWidgetOfExactType<CategorySection>() !=
+          null) {
+        focusedContent = true;
+        break;
+      }
+    }
+    expect(focusedContent, isTrue);
+
+    var reachedNavigation = false;
+    for (var i = 0; i < 240; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus?.context?.findAncestorWidgetOfExactType<NavigationBar>() !=
+          null) {
+        reachedNavigation = true;
+        break;
+      }
+    }
     expect(reachedNavigation, isTrue);
   });
 

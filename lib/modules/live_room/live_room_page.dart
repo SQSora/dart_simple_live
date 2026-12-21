@@ -540,7 +540,7 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   }
 
   bool get _shouldKeepScreenAwake {
-    if (!_appResumed || !_isExpanded || _miniActive) {
+    if (!_appResumed || _miniActive) {
       return false;
     }
     return _playback.hasVideo &&

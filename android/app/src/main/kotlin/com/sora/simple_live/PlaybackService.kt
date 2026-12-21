@@ -86,6 +86,17 @@ class PlaybackService : Service() {
                 Intent(context, PlaybackService::class.java).setAction(ACTION_STOP),
             )
         }
+
+        @Volatile
+        private var instance: PlaybackService? = null
+
+        @Volatile
+        private var pipActive: Boolean = false
+
+        fun setPipActive(active: Boolean) {
+            pipActive = active
+            instance?.onPipActiveChanged(active)
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -116,6 +127,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createNotificationChannel()
         mediaSession = MediaSession(this, "SimpleLive").apply {
             setFlags(
@@ -163,6 +175,9 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
         releaseWakeLock()
         abandonAudioFocus()
         mediaSession.isActive = false
@@ -200,10 +215,21 @@ class PlaybackService : Service() {
         )
         if (isPlaying) {
             acquireWakeLock()
-            requestAudioFocus()
+            if (!pipActive) {
+                requestAudioFocus()
+            }
         } else {
             releaseWakeLock()
             abandonAudioFocus()
+        }
+    }
+
+    private fun onPipActiveChanged(active: Boolean) {
+        if (active) {
+            // 画中画共存混音：让出焦点，避免系统在其它应用播放时强制淡出直播。
+            abandonAudioFocus()
+        } else if (isPlaying) {
+            requestAudioFocus()
         }
     }
 
@@ -341,7 +367,7 @@ class PlaybackService : Service() {
     }
 
     private fun requestAudioFocus() {
-        if (hasAudioFocus) {
+        if (hasAudioFocus || pipActive) {
             return
         }
         hasAudioFocus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

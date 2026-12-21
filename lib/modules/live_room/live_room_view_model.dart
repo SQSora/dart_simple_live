@@ -525,8 +525,12 @@ class LiveRoomViewModel extends ChangeNotifier
         }
         break;
       case LiveMessageType.online:
-        _online = int.tryParse(message.data.toString()) ?? _online;
-        _notify();
+        final online = int.tryParse(message.data.toString());
+        // B 站等平台的心跳人气值会固定回 1，保留接口或上一次有效热度。
+        if (online != null && online > 1) {
+          _online = online;
+          _notify();
+        }
         break;
       case LiveMessageType.superChat:
       case LiveMessageType.gift:

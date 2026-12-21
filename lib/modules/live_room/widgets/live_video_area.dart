@@ -15,6 +15,48 @@ import 'package:simple_live_app/modules/live_room/widgets/quality_line_panel.dar
 import 'package:simple_live_app/services/live_room_settings_store.dart';
 import 'package:simple_live_app/widgets/toast/app_toast.dart';
 
+/// 计算直播时长文本的占位宽度。
+///
+/// 数字按 0–9 中最宽字形占位，保证相同字符数下数字变化不改变宽度；
+/// 字符数增加时槽位自然变宽，允许右侧按钮随位数增长而移动。
+@visibleForTesting
+double liveDurationSlotWidth({
+  required String value,
+  required double Function(String text) measure,
+}) {
+  if (!value.contains(RegExp(r"\d"))) {
+    return measure(value);
+  }
+  var widestDigit = "0";
+  var widestWidth = -1.0;
+  for (var code = 0x30; code <= 0x39; code++) {
+    final digit = String.fromCharCode(code);
+    final width = measure(digit);
+    if (width > widestWidth) {
+      widestWidth = width;
+      widestDigit = digit;
+    }
+  }
+  return measure(value.replaceAll(RegExp(r"\d"), widestDigit));
+}
+
+double _measureLiveDurationText(
+  String text,
+  TextStyle style,
+  TextScaler textScaler,
+  TextDirection direction,
+) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: direction,
+    textScaler: textScaler,
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
 class LiveVideoArea extends StatefulWidget {
   final bool isWindowFullscreen;
   final bool isSystemFullscreen;
@@ -577,23 +619,6 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
               tooltip: "刷新",
               onPressed: () => _refresh(context, viewModel),
             ),
-            ValueListenableBuilder<String>(
-              valueListenable: viewModel.liveDurationNotifier,
-              builder: (context, value, _) {
-                // 等宽数字 + 最小宽度：时长逐秒变化时，右侧弹幕开关不会跟着抖动。
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 62),
-                  child: Text(
-                    value,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                );
-              },
-            ),
             // 弹幕开关只在横屏或全屏时显示，竖屏内嵌播放区底栏不挤进额外按钮。
             if (showExtraControls)
               _controlButton(
@@ -604,6 +629,37 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
                 size: 24,
                 onPressed: () => _toggleDanmaku(context, viewModel),
               ),
+            ValueListenableBuilder<String>(
+              valueListenable: viewModel.liveDurationNotifier,
+              builder: (context, value, _) {
+                const style = TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                );
+                final textScaler = MediaQuery.textScalerOf(context);
+                final direction = Directionality.of(context);
+                final width = liveDurationSlotWidth(
+                  value: value,
+                  measure: (text) =>
+                      _measureLiveDurationText(text, style, textScaler, direction),
+                );
+                return SizedBox(
+                  width: width,
+                  height: 24,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.clip,
+                      style: style,
+                    ),
+                  ),
+                );
+              },
+            ),
             Expanded(
               child: Row(
                 spacing: 6,
