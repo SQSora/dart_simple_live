@@ -30,6 +30,7 @@ class FollowService extends ChangeNotifier {
   static const String sortModeKey = "FollowSortMode";
   static const String statusConcurrencyKey = "FollowStatusConcurrency";
   static const String showReplayKey = "FollowShowReplay";
+  static const String recordWatchCountKey = "FollowRecordWatchCount";
 
   /// 关注筛选栏固定在前面的内置筛选项，不能作为自定义标签名。
   static const List<String> builtinTagNames = ["全部", "直播中", "轮播", "未开播"];
@@ -41,6 +42,7 @@ class FollowService extends ChangeNotifier {
   final Set<String> _profileBackfillTried = {};
   bool updating = false;
   bool showReplay = true;
+  bool recordWatchCount = true;
   FollowSortMode sortMode = FollowSortMode.watchCount;
   int statusConcurrencySetting = autoConcurrencyValue;
 
@@ -243,6 +245,9 @@ class FollowService extends ChangeNotifier {
 
     final replay = box.get(showReplayKey);
     showReplay = replay is bool ? replay : true;
+
+    final record = box.get(recordWatchCountKey);
+    recordWatchCount = record is bool ? record : true;
   }
 
   bool isFollowed(String siteId, String roomId) {
@@ -407,6 +412,9 @@ class FollowService extends ChangeNotifier {
 
   /// 个人观看次数 +1，并刷新排序。
   Future<void> incrementWatchCount(String id) async {
+    if (!recordWatchCount) {
+      return;
+    }
     final target = _findById(id);
     if (target == null) {
       return;
@@ -445,6 +453,15 @@ class FollowService extends ChangeNotifier {
     showReplay = value;
     notifyListeners();
     await DBService.instance.settingsBox.put(showReplayKey, value);
+  }
+
+  Future<void> setRecordWatchCount(bool value) async {
+    if (recordWatchCount == value) {
+      return;
+    }
+    recordWatchCount = value;
+    notifyListeners();
+    await DBService.instance.settingsBox.put(recordWatchCountKey, value);
   }
 
   /// 并发刷新所有关注主播的直播状态。

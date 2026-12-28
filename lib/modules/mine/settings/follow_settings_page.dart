@@ -30,6 +30,13 @@ class FollowSettingsPage extends StatelessWidget {
               value: service.showReplay,
               onChanged: service.setShowReplay,
             ),
+            const LiveSettingsSectionHeader("记录"),
+            LiveSettingsSwitchTile(
+              title: "记录观看次数",
+              subtitle: "关闭后进入直播间不再累计关注主播的观看次数，已有次数保留",
+              value: service.recordWatchCount,
+              onChanged: service.setRecordWatchCount,
+            ),
             const LiveSettingsSectionHeader("刷新"),
             LiveSettingsSwitchTile(
               title: "自动并发",

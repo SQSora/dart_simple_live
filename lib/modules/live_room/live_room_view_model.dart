@@ -444,7 +444,10 @@ class LiveRoomViewModel extends ChangeNotifier
     final currentAvatar = userAvatar;
     final isFollowed = followed;
     final id = "${currentSite.id}_${currentRoom.roomId}";
-    final shouldCount = isFollowed && _lastCountedFollowId != id;
+    final shouldCount =
+        isFollowed &&
+        FollowService.instance.recordWatchCount &&
+        _lastCountedFollowId != id;
     if (shouldCount) {
       _lastCountedFollowId = id;
     }

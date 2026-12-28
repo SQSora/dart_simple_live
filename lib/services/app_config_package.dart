@@ -5,6 +5,7 @@ import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/home_settings_store.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
 import 'package:simple_live_app/services/theme_settings_store.dart';
+import 'package:simple_live_app/services/update_settings_store.dart';
 
 /// 可随备份导入导出的设备配置白名单。
 class AppConfigPackage {
@@ -43,6 +44,8 @@ class AppConfigPackage {
     FollowService.sortModeKey,
     FollowService.statusConcurrencyKey,
     FollowService.showReplayKey,
+    FollowService.recordWatchCountKey,
+    UpdateSettingsStore.autoCheckKey,
   ];
 
   AppConfigPackage._(this.values);
@@ -92,6 +95,7 @@ class AppConfigPackage {
     await AutoExitSettingsStore.instance.init(box);
     await LiveRoomSettingsStore.instance.init(box);
     await DanmakuSettingsStore.instance.init(box);
+    await UpdateSettingsStore.instance.init(box);
     FollowService.instance.load();
   }
 

@@ -158,23 +158,23 @@ class _FollowPageState extends State<FollowPage> {
       shadowColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      leading: IconButton(
-        tooltip: "刷新",
-        color: colorScheme.primary,
-        onPressed: service.updating ? null : service.refreshStatuses,
-        icon: service.updating
-            ? SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: colorScheme.primary,
-                ),
-              )
-            : const Icon(Icons.refresh),
-      ),
       title: const Text("关注"),
       actions: [
+        IconButton(
+          tooltip: "刷新",
+          color: colorScheme.primary,
+          onPressed: service.updating ? null : service.refreshStatuses,
+          icon: service.updating
+              ? SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: colorScheme.primary,
+                  ),
+                )
+              : const Icon(Icons.refresh),
+        ),
         PopupMenuButton<String>(
           tooltip: "筛选与设置",
           iconColor: colorScheme.primary,

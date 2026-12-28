@@ -72,6 +72,23 @@ void main() {
 
     await FollowService.instance.incrementWatchCount(id);
     expect(FollowService.instance.list.single.watchCount, 1);
+    expect(FollowService.instance.recordWatchCount, isTrue);
+
+    await FollowService.instance.setRecordWatchCount(false);
+    await DBService.instance.settingsBox.flush();
+    await FollowService.instance.incrementWatchCount(id);
+    expect(FollowService.instance.list.single.watchCount, 1);
+
+    FollowService.instance.load();
+    expect(FollowService.instance.recordWatchCount, isFalse);
+    expect(
+      DBService.instance.settingsBox.get(FollowService.recordWatchCountKey),
+      isFalse,
+    );
+
+    await FollowService.instance.setRecordWatchCount(true);
+    await FollowService.instance.incrementWatchCount(id);
+    expect(FollowService.instance.list.single.watchCount, 2);
 
     await FollowService.instance.unfollow(id);
     expect(FollowService.instance.list, isEmpty);
@@ -409,11 +426,16 @@ void main() {
   testWidgets("follow settings page shows concurrency and sort modes", (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(420, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     await tester.pumpWidget(testApp(const FollowSettingsPage()));
     await tester.pump();
 
     expect(find.text("自动并发"), findsOneWidget);
     expect(find.text("显示轮播直播间"), findsOneWidget);
+    expect(find.text("记录观看次数"), findsOneWidget);
     expect(find.text("排序方式"), findsOneWidget);
     expect(find.text("观看次数"), findsOneWidget);
     expect(find.text("关注时间"), findsOneWidget);

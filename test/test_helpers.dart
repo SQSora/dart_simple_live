@@ -16,6 +16,7 @@ import 'package:simple_live_app/modules/live_room/display/live_display_platform.
 import 'package:simple_live_app/modules/live_room/display/live_mini_window_platform.dart';
 import 'package:simple_live_app/modules/live_room/display/live_screen_awake_platform.dart';
 import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform.dart';
+import 'package:simple_live_app/services/app_update_service.dart';
 import 'package:simple_live_app/services/background_playback_platform.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/auto_exit_settings_store.dart';
@@ -27,6 +28,7 @@ import 'package:simple_live_app/services/history_service.dart';
 import 'package:simple_live_app/services/home_settings_store.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
 import 'package:simple_live_app/services/theme_settings_store.dart';
+import 'package:simple_live_app/services/update_settings_store.dart';
 import 'package:simple_live_app/widgets/app_focus_indicator.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
@@ -41,6 +43,8 @@ Future<void> initTestHive() async {
   await ThemeSettingsStore.instance.init(DBService.instance.settingsBox);
   await AutoExitSettingsStore.instance.init(DBService.instance.settingsBox);
   await LiveRoomSettingsStore.instance.init(DBService.instance.settingsBox);
+  await UpdateSettingsStore.instance.init(DBService.instance.settingsBox);
+  AppUpdateService.instance.configureForTesting(version: "26.12.21+261221");
   await BilibiliAccountService.instance.init(
     DBService.instance.settingsBox,
     refresh: false,
@@ -68,6 +72,8 @@ Future<void> clearTestData() async {
   await ThemeSettingsStore.instance.reset();
   await AutoExitSettingsStore.instance.reset();
   await LiveRoomSettingsStore.instance.reset();
+  await UpdateSettingsStore.instance.reset();
+  AppUpdateService.instance.configureForTesting(version: "26.12.21+261221");
   await BilibiliAccountService.instance.init(
     DBService.instance.settingsBox,
     refresh: false,
@@ -84,6 +90,7 @@ Widget testApp(Widget home) {
       ChangeNotifierProvider.value(value: ThemeSettingsStore.instance),
       ChangeNotifierProvider.value(value: AutoExitSettingsStore.instance),
       ChangeNotifierProvider.value(value: LiveRoomSettingsStore.instance),
+      ChangeNotifierProvider.value(value: UpdateSettingsStore.instance),
       ChangeNotifierProvider.value(value: BilibiliAccountService.instance),
       ChangeNotifierProvider.value(value: DouyinAccountService.instance),
     ],

@@ -10,6 +10,7 @@ import 'package:simple_live_app/modules/mine/settings/widgets/home_settings_view
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/home_settings_store.dart';
+import 'package:simple_live_app/services/theme_settings_store.dart';
 
 import 'test_helpers.dart';
 
@@ -104,10 +105,8 @@ void main() {
     await tester.pumpWidget(testApp(const MinePage()));
     await tester.pump();
 
-    expect(find.text("深色模式"), findsOneWidget);
-    expect(find.text("跟随系统"), findsOneWidget);
-    expect(find.text("浅色"), findsOneWidget);
-    expect(find.text("深色"), findsOneWidget);
+    expect(find.text("深色模式"), findsNothing);
+    expect(find.text("跟随系统"), findsNothing);
 
     await tester.tap(find.text("账号管理"));
     await tester.pumpAndSettle();
@@ -148,14 +147,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text("主题设置"), findsOneWidget);
+    expect(find.text("深色模式"), findsOneWidget);
+    expect(find.text("跟随系统"), findsOneWidget);
     expect(find.text("主题色"), findsOneWidget);
     expect(find.text("自定义颜色"), findsOneWidget);
     expect(find.text("底部导航"), findsOneWidget);
     expect(find.text("平台顺序"), findsOneWidget);
     expect(tester.getTopLeft(find.text("底部导航")).dx, 16);
     expect(tester.getTopLeft(find.text("平台顺序")).dx, 16);
-    expect(find.text("深色模式"), findsNothing);
-    expect(find.text("跟随系统"), findsNothing);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text("深色"));
+      await DBService.instance.settingsBox.flush();
+    });
+    await tester.pump();
+    expect(ThemeSettingsStore.instance.themeMode, ThemeMode.dark);
   });
 
   testWidgets("data management shows import export and lan sync", (

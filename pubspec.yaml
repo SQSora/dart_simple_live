@@ -1,7 +1,7 @@
 name: simple_live_app
 description: "Simple Live"
 publish_to: 'none'
-version: 26.12.21+261221
+version: 26.12.22+261222
 
 environment:
   sdk: ^3.12.2
@@ -32,6 +32,8 @@ dependencies:
   qr_flutter: ^4.1.0 # 哔哩哔哩扫码登录二维码
   flutter_inappwebview: ^6.1.5 # 哔哩哔哩 Web 登录
   device_info_plus: ^12.4.0 # 局域网同步显示手机机型（Android 的 hostname 是 localhost）
+  package_info_plus: 9.0.1
+  url_launcher: ^6.3.3
 
 dependency_overrides:
   dart_quickjs:

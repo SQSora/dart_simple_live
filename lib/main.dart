@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,10 +10,13 @@ import 'package:provider/provider.dart';
 import 'package:simple_live_app/app/app_input_mode.dart';
 import 'package:simple_live_app/app/app_route_focus_observer.dart';
 import 'package:simple_live_app/app/app_shortcuts.dart';
+import 'package:simple_live_app/app/navigation.dart';
 import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/log.dart';
-import 'package:simple_live_app/app/navigation.dart';
 import 'package:simple_live_app/app/scroll_behavior.dart';
+import 'package:simple_live_app/services/app_update_service.dart';
+import 'package:simple_live_app/services/update_settings_store.dart';
+import 'package:simple_live_app/widgets/update_available_dialog.dart';
 import 'package:simple_live_app/modules/indexed/indexed_page.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/auto_exit_settings_store.dart';
@@ -42,6 +46,7 @@ Future<void> main() async {
   await ThemeSettingsStore.instance.init(DBService.instance.settingsBox);
   await AutoExitSettingsStore.instance.init(DBService.instance.settingsBox);
   await LiveRoomSettingsStore.instance.init(DBService.instance.settingsBox);
+  await UpdateSettingsStore.instance.init(DBService.instance.settingsBox);
   await BilibiliAccountService.instance.init(DBService.instance.settingsBox);
   await DouyinAccountService.instance.init(DBService.instance.settingsBox);
   FollowService.instance.load();
@@ -49,6 +54,28 @@ Future<void> main() async {
   CoreLog.requestLogType = RequestLogType.short;
   CoreLog.onPrintLog = (level, message) => Log.logPrint(message);
   runApp(const MyApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!UpdateSettingsStore.instance.autoCheck) {
+      return;
+    }
+    unawaited(_checkUpdatesOnStartup());
+  });
+}
+
+Future<void> _checkUpdatesOnStartup() async {
+  try {
+    final result = await AppUpdateService.instance.checkForUpdate();
+    if (!result.hasUpdate) {
+      return;
+    }
+    final context = appNavigatorKey.currentContext;
+    if (context == null || !context.mounted) {
+      return;
+    }
+    await showUpdateAvailableDialog(context, result);
+  } catch (_) {
+    // 自动检查失败时保持静默，不打扰正常使用。
+  }
 }
 
 class MyApp extends StatelessWidget {
@@ -64,6 +91,7 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider.value(value: ThemeSettingsStore.instance),
         ChangeNotifierProvider.value(value: AutoExitSettingsStore.instance),
         ChangeNotifierProvider.value(value: LiveRoomSettingsStore.instance),
+        ChangeNotifierProvider.value(value: UpdateSettingsStore.instance),
         ChangeNotifierProvider.value(value: BilibiliAccountService.instance),
         ChangeNotifierProvider.value(value: DouyinAccountService.instance),
       ],

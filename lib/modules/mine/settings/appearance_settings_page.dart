@@ -29,6 +29,29 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
         child: FrostedListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
+            const _SectionHeader("深色模式"),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SegmentedButton<ThemeMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: ThemeMode.system,
+                    label: Text("跟随系统"),
+                  ),
+                  ButtonSegment(value: ThemeMode.light, label: Text("浅色")),
+                  ButtonSegment(value: ThemeMode.dark, label: Text("深色")),
+                ],
+                selected: {store.themeMode},
+                onSelectionChanged: (selection) {
+                  store.setThemeMode(selection.first);
+                },
+                showSelectedIcon: false,
+                style: SegmentedButton.styleFrom(
+                  selectedBackgroundColor: colorScheme.primary,
+                  selectedForegroundColor: colorScheme.onPrimary,
+                ),
+              ),
+            ),
             const _SectionHeader("主题色"),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
