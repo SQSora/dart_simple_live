@@ -610,6 +610,39 @@ void main() {
     },
   );
 
+  test('portrait fullscreen danmaku avoids safe area and keeps margins', () {
+    expect(
+      liveDanmakuPadding(
+        expanded: true,
+        orientation: Orientation.portrait,
+        safeInsets: const EdgeInsets.fromLTRB(4, 44, 6, 21),
+        topMargin: 8,
+        bottomMargin: 12,
+      ),
+      const EdgeInsets.fromLTRB(4, 52, 6, 33),
+    );
+    expect(
+      liveDanmakuPadding(
+        expanded: true,
+        orientation: Orientation.landscape,
+        safeInsets: const EdgeInsets.fromLTRB(60, 0, 0, 48),
+        topMargin: 8,
+        bottomMargin: 12,
+      ),
+      const EdgeInsets.fromLTRB(0, 8, 0, 12),
+    );
+    expect(
+      liveDanmakuPadding(
+        expanded: false,
+        orientation: Orientation.portrait,
+        safeInsets: const EdgeInsets.fromLTRB(0, 44, 0, 21),
+        topMargin: 8,
+        bottomMargin: 12,
+      ),
+      const EdgeInsets.fromLTRB(0, 8, 0, 12),
+    );
+  });
+
   testWidgets('fullscreen video stays centered with a single side cutout', (
     tester,
   ) async {

@@ -40,6 +40,26 @@ double liveDurationSlotWidth({
   return measure(value.replaceAll(RegExp(r"\d"), widestDigit));
 }
 
+/// 弹幕层的内边距：竖屏全屏时避开系统/挖孔区域，并叠加用户设置的边距。
+@visibleForTesting
+EdgeInsets liveDanmakuPadding({
+  required bool expanded,
+  required Orientation orientation,
+  required EdgeInsets safeInsets,
+  required double topMargin,
+  required double bottomMargin,
+}) {
+  final safe = expanded && orientation == Orientation.portrait
+      ? safeInsets
+      : EdgeInsets.zero;
+  return EdgeInsets.fromLTRB(
+    safe.left,
+    safe.top + topMargin,
+    safe.right,
+    safe.bottom + bottomMargin,
+  );
+}
+
 double _measureLiveDurationText(
   String text,
   TextStyle style,
@@ -115,9 +135,10 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
 
   bool get _gestureEnabled => _gesturePlatform.supportsVolumeBrightness;
 
-  /// 全屏时顶部栏和底部栏需要避开的系统/挖孔区域。
+  /// 全屏时需要避开的系统/挖孔区域。
   ///
-  /// 黑色背景和弹幕层保持 full-bleed；这里只给顶部栏和底部栏使用。
+  /// 顶部栏、底部栏始终使用；竖屏全屏时弹幕层也会叠加这组安全区，
+  /// 横屏全屏的弹幕层仍保持 full-bleed。
   EdgeInsets _overlayInsets(BuildContext context) {
     if (!_isExpanded) {
       return EdgeInsets.zero;
@@ -733,6 +754,13 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
     final showVideo = videoController != null && playback.lines.isNotEmpty;
     final safeInsets = _overlayInsets(context);
     final videoInsets = _videoInsets(context);
+    final danmakuPadding = liveDanmakuPadding(
+      expanded: _isExpanded,
+      orientation: MediaQuery.orientationOf(context),
+      safeInsets: safeInsets,
+      topMargin: viewModel.danmakuTopMargin.toDouble(),
+      bottomMargin: viewModel.danmakuBottomMargin.toDouble(),
+    );
 
     return Stack(
       fit: StackFit.expand,
@@ -765,10 +793,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
         if (viewModel.danmakuEnabled && showVideo)
           Positioned.fill(
             child: Padding(
-              padding: EdgeInsets.only(
-                top: viewModel.danmakuTopMargin.toDouble(),
-                bottom: viewModel.danmakuBottomMargin.toDouble(),
-              ),
+              padding: danmakuPadding,
               child: DanmakuOverlay(viewModel: viewModel),
             ),
           ),

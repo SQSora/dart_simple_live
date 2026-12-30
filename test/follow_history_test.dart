@@ -665,6 +665,70 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets("follow card action panel unfollows only after confirmation", (
+    tester,
+  ) async {
+    final id = "${site.id}_unfollow_action";
+    await tester.runAsync(() async {
+      await DBService.instance.addFollow(
+        FollowUser(
+          id: id,
+          roomId: "unfollow_action",
+          siteId: site.id,
+          userName: "取消关注主播",
+          face: "",
+          addTime: DateTime(2026, 1, 1),
+          watchCount: 3,
+        ),
+      );
+      FollowService.instance.load();
+      final tag = await FollowService.instance.createTag("游戏");
+      await FollowService.instance.addTagToFollow(
+        FollowService.instance.list.single,
+        tag!,
+      );
+    });
+
+    await tester.pumpWidget(testApp(const FollowPage(autoRefresh: false)));
+    await tester.pump();
+
+    await tester.longPress(find.byType(FollowUserCard));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key("follow_action_unfollow")), findsOneWidget);
+    expect(find.byKey(const Key("follow_unfollow_confirm")), findsNothing);
+
+    await tester.tap(find.byKey(const Key("follow_action_unfollow")));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.textContaining("已看次数和标签归属"), findsOneWidget);
+
+    await tester.tap(find.text("取消"));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FollowUserCard), findsOneWidget);
+    expect(FollowService.instance.list, hasLength(1));
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key("follow_action_unfollow")));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key("follow_unfollow_confirm")));
+      for (var i = 0; i < 200 && FollowService.instance.list.isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await DBService.instance.flush();
+    });
+    await tester.pumpAndSettle();
+
+    expect(FollowService.instance.list, isEmpty);
+    expect(DBService.instance.followBox.isEmpty, isTrue);
+    expect(DBService.instance.getFollowTag("游戏")!.userId, isNot(contains(id)));
+    expect(find.byType(FollowUserCard), findsNothing);
+    expect(find.text("还没有关注的主播"), findsOneWidget);
+  });
+
   testWidgets("follow page uses the room grid layout", (tester) async {
     await tester.runAsync(() async {
       for (final suffix in ["a", "b"]) {

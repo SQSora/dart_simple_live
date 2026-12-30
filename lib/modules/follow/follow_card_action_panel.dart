@@ -185,12 +185,59 @@ Future<void> showFollowCardActionPanel(BuildContext context, FollowUser item) {
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonal(
-                    onPressed: () => Navigator.of(panelContext).pop(),
-                    child: const Text("完成"),
-                  ),
+                child: Row(
+                  children: [
+                    TextButton.icon(
+                      key: const Key("follow_action_unfollow"),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(
+                          panelContext,
+                        ).colorScheme.error,
+                      ),
+                      onPressed: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: panelContext,
+                          builder: (dialogContext) {
+                            return AlertDialog(
+                              title: const Text("取消关注"),
+                              content: Text(
+                                "取消关注「${item.userName}」后，已看次数和标签归属也会一并清除。",
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(dialogContext).pop(false),
+                                  child: const Text("取消"),
+                                ),
+                                FilledButton(
+                                  key: const Key("follow_unfollow_confirm"),
+                                  onPressed: () =>
+                                      Navigator.of(dialogContext).pop(true),
+                                  child: const Text("取消关注"),
+                                ),
+                              ],
+                            );
+                          },
+                        );
+                        if (confirmed != true || !panelContext.mounted) {
+                          return;
+                        }
+                        await service.unfollow(item.id);
+                        if (!panelContext.mounted) {
+                          return;
+                        }
+                        AppToast.show(panelContext, "已取消关注");
+                        Navigator.of(panelContext).pop();
+                      },
+                      icon: const Icon(Icons.person_remove_outlined, size: 18),
+                      label: const Text("取消关注"),
+                    ),
+                    const Spacer(),
+                    FilledButton.tonal(
+                      onPressed: () => Navigator.of(panelContext).pop(),
+                      child: const Text("完成"),
+                    ),
+                  ],
                 ),
               ),
             ],
