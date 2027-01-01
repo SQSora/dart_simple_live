@@ -14,6 +14,7 @@ class FlvUpstreamTarget {
     required this.expireSeconds,
     this.fallbackUrls = const [],
     this.metadata,
+    this.issuedAt,
   });
 
   final String url;
@@ -21,6 +22,7 @@ class FlvUpstreamTarget {
   final int expireSeconds;
   final List<String> fallbackUrls;
   final Object? metadata;
+  final DateTime? issuedAt;
 
   /// 按顺序返回去重后的主地址与备选线路地址。
   List<String> get candidateUrls {
@@ -54,11 +56,15 @@ class LocalFlvProxy {
     required this._resolveNextTarget,
     this._onTargetSwitched,
     @visibleForTesting this._refreshIntervalOverride,
+    @visibleForTesting DateTime Function()? clock,
     this._connectTimeout = const Duration(seconds: 10),
     this._handoverTimeout = const Duration(seconds: 15),
     this._retryDelay = const Duration(seconds: 5),
     this._maxHandoverRetries = 3,
-  }) : _activeTarget = initialTarget;
+  }) : _now = clock ?? DateTime.now,
+       _activeTarget = initialTarget,
+       _activeTargetIssuedAt =
+           initialTarget.issuedAt ?? (clock ?? DateTime.now)();
 
   static const int _maxRedirects = 5;
   static const Duration _awaitingPrimaryCloseTimeout = Duration(seconds: 5);
@@ -66,12 +72,14 @@ class LocalFlvProxy {
   final FlvTargetResolver _resolveNextTarget;
   final FlvTargetSwitchedCallback? _onTargetSwitched;
   final Duration? _refreshIntervalOverride;
+  final DateTime Function() _now;
   final Duration _connectTimeout;
   final Duration _handoverTimeout;
   final Duration _retryDelay;
   final int _maxHandoverRetries;
 
   FlvUpstreamTarget _activeTarget;
+  DateTime _activeTargetIssuedAt;
   HttpServer? _server;
   HttpClient? _client;
   String? _path;
@@ -82,6 +90,14 @@ class LocalFlvProxy {
 
   @visibleForTesting
   FlvUpstreamTarget get activeTarget => _activeTarget;
+
+  @visibleForTesting
+  DateTime get activeTargetIssuedAt => _activeTargetIssuedAt;
+
+  bool _isTargetExpired(FlvUpstreamTarget target, DateTime issuedAt) {
+    return target.expireSeconds > 0 &&
+        _now().difference(issuedAt) >= Duration(seconds: target.expireSeconds);
+  }
 
   Uri? get streamUri => _streamUri;
   bool get isClosed => _closed;
@@ -158,8 +174,10 @@ class LocalFlvProxy {
       }
 
       var sessionTarget = _activeTarget;
-      opened = await _openCandidateUpstream(sessionTarget);
-      if (opened == null && !_closed) {
+      var sessionTargetIssuedAt = _activeTargetIssuedAt;
+      var triedResolveFresh = false;
+      if (_isTargetExpired(sessionTarget, sessionTargetIssuedAt)) {
+        triedResolveFresh = true;
         FlvUpstreamTarget? fresh;
         try {
           fresh = await _resolveNextTarget();
@@ -167,10 +185,36 @@ class LocalFlvProxy {
           fresh = null;
         }
         if (fresh != null && !_closed) {
+          final freshIssuedAt = fresh.issuedAt ?? _now();
           opened = await _openCandidateUpstream(fresh);
           if (opened != null && !_closed) {
             _activeTarget = fresh;
+            _activeTargetIssuedAt = freshIssuedAt;
             sessionTarget = fresh;
+            sessionTargetIssuedAt = freshIssuedAt;
+            _onTargetSwitched?.call(fresh);
+          }
+        }
+      }
+
+      if (opened == null && !_closed) {
+        opened = await _openCandidateUpstream(sessionTarget);
+      }
+      if (opened == null && !_closed && !triedResolveFresh) {
+        FlvUpstreamTarget? fresh;
+        try {
+          fresh = await _resolveNextTarget();
+        } catch (_) {
+          fresh = null;
+        }
+        if (fresh != null && !_closed) {
+          final freshIssuedAt = fresh.issuedAt ?? _now();
+          opened = await _openCandidateUpstream(fresh);
+          if (opened != null && !_closed) {
+            _activeTarget = fresh;
+            _activeTargetIssuedAt = freshIssuedAt;
+            sessionTarget = fresh;
+            sessionTargetIssuedAt = freshIssuedAt;
             _onTargetSwitched?.call(fresh);
           }
         }
@@ -197,6 +241,7 @@ class LocalFlvProxy {
         proxy: this,
         response: response,
         initialTarget: sessionTarget,
+        initialTargetIssuedAt: sessionTargetIssuedAt,
         initialUpstream: opened,
       );
       opened = null;
@@ -324,6 +369,10 @@ class LocalFlvProxy {
     return null;
   }
 
+  static bool _hasValidMediaOrSequenceTag(List<FlvTag> tags) {
+    return tags.any((t) => t.isVideo || t.isAudio);
+  }
+
   Future<_UpstreamStream?> _probeFlvStream({
     required HttpClientResponse response,
     required String candidateUrl,
@@ -363,7 +412,8 @@ class LocalFlvProxy {
           finish(false);
           return;
         }
-        if (stream.parser.headerBytes != null) {
+        if (stream.parser.headerBytes != null &&
+            _hasValidMediaOrSequenceTag(stream.initialTags)) {
           subscription?.pause();
           finish(true);
         }
@@ -374,7 +424,10 @@ class LocalFlvProxy {
       },
       onDone: () {
         stream.endedBeforeAttach = true;
-        finish(stream.parser.headerBytes != null);
+        finish(
+          stream.parser.headerBytes != null &&
+              _hasValidMediaOrSequenceTag(stream.initialTags),
+        );
       },
       cancelOnError: true,
     );
@@ -384,7 +437,10 @@ class LocalFlvProxy {
       _connectTimeout,
       onTimeout: () => false,
     );
-    if (!ok || _closed || stream.parser.headerBytes == null) {
+    if (!ok ||
+        _closed ||
+        stream.parser.headerBytes == null ||
+        !_hasValidMediaOrSequenceTag(stream.initialTags)) {
       await stream.cancel();
       return null;
     }
@@ -399,10 +455,10 @@ class LocalFlvProxy {
   }
 
   @visibleForTesting
-  Duration? refreshDelayFor(int expireSeconds) =>
-      _refreshDelayFor(expireSeconds);
+  Duration? refreshDelayFor(int expireSeconds, {DateTime? issuedAt}) =>
+      _refreshDelayFor(expireSeconds, issuedAt: issuedAt);
 
-  Duration? _refreshDelayFor(int expireSeconds) {
+  Duration? _refreshDelayFor(int expireSeconds, {DateTime? issuedAt}) {
     final override = _refreshIntervalOverride;
     if (override != null) {
       return override;
@@ -412,10 +468,15 @@ class LocalFlvProxy {
     }
     final lead = (expireSeconds ~/ 4).clamp(15, 60).toInt();
     final minWait = expireSeconds < 3 ? 1 : 3;
-    final waitSeconds = (expireSeconds - lead)
+    final baseWaitSeconds = (expireSeconds - lead)
         .clamp(minWait, expireSeconds)
         .toInt();
-    return Duration(seconds: waitSeconds);
+    if (issuedAt == null) {
+      return Duration(seconds: baseWaitSeconds);
+    }
+    final elapsed = _now().difference(issuedAt);
+    final remainingWait = Duration(seconds: baseWaitSeconds) - elapsed;
+    return remainingWait <= Duration.zero ? Duration.zero : remainingWait;
   }
 
   static bool _isLoopbackHost(String host) {
@@ -492,8 +553,10 @@ class _ProxySession {
     required this._proxy,
     required this._response,
     required FlvUpstreamTarget initialTarget,
+    required DateTime initialTargetIssuedAt,
     required _UpstreamStream initialUpstream,
   }) : _currentTarget = initialTarget,
+       _currentTargetIssuedAt = initialTargetIssuedAt,
        _primary = initialUpstream;
 
   final LocalFlvProxy _proxy;
@@ -501,8 +564,9 @@ class _ProxySession {
   final FlvStreamStitcher _stitcher = FlvStreamStitcher();
 
   FlvUpstreamTarget _currentTarget;
+  DateTime _currentTargetIssuedAt;
   FlvUpstreamTarget? _secondaryTarget;
-  DateTime? _currentTargetStartedAt;
+  DateTime? _secondaryTargetIssuedAt;
   final Set<String> _failedHandoverCandidateKeys = <String>{};
   _UpstreamStream? _primary;
   _UpstreamStream? _secondary;
@@ -524,9 +588,8 @@ class _ProxySession {
       unawaited(close());
       return;
     }
-    _currentTargetStartedAt = DateTime.now();
     _attachUpstream(primary);
-    _scheduleNextRefresh(_currentTarget.expireSeconds);
+    _scheduleNextRefresh(_currentTarget.expireSeconds, _currentTargetIssuedAt);
   }
 
   void _attachUpstream(_UpstreamStream stream) {
@@ -690,14 +753,16 @@ class _ProxySession {
     final oldPrimary = _primary;
     final nextPrimary = _secondary;
     final nextTarget = _secondaryTarget;
+    final nextTargetIssuedAt = _secondaryTargetIssuedAt ?? _proxy._now();
     _secondary = null;
     _secondaryTarget = null;
+    _secondaryTargetIssuedAt = null;
     _primary = nextPrimary;
     _handingOver = false;
     _awaitingSecondaryAfterPrimaryClose = false;
     _handoverRetries = 0;
     _failedHandoverCandidateKeys.clear();
-    _currentTargetStartedAt = DateTime.now();
+    _currentTargetIssuedAt = nextTargetIssuedAt;
 
     if (closeOldPrimary && oldPrimary != null) {
       unawaited(oldPrimary.cancel());
@@ -706,11 +771,12 @@ class _ProxySession {
     if (nextTarget != null) {
       _currentTarget = nextTarget;
       _proxy._activeTarget = nextTarget;
+      _proxy._activeTargetIssuedAt = nextTargetIssuedAt;
       _proxy._handoverCount += 1;
       _proxy._onTargetSwitched?.call(nextTarget);
     }
 
-    _scheduleNextRefresh(_currentTarget.expireSeconds);
+    _scheduleNextRefresh(_currentTarget.expireSeconds, _currentTargetIssuedAt);
   }
 
   void _abortSecondary({required bool allowRetry}) {
@@ -720,6 +786,7 @@ class _ProxySession {
     final oldSecondary = _secondary;
     _secondary = null;
     _secondaryTarget = null;
+    _secondaryTargetIssuedAt = null;
     _handingOver = false;
     if (oldSecondary != null) {
       _failedHandoverCandidateKeys.add(
@@ -739,13 +806,13 @@ class _ProxySession {
     }
   }
 
-  void _scheduleNextRefresh(int expireSeconds) {
+  void _scheduleNextRefresh(int expireSeconds, DateTime issuedAt) {
     _refreshTimer?.cancel();
     _refreshTimer = null;
     if (_closed) {
       return;
     }
-    final delay = _proxy._refreshDelayFor(expireSeconds);
+    final delay = _proxy._refreshDelayFor(expireSeconds, issuedAt: issuedAt);
     if (delay == null) {
       return;
     }
@@ -772,9 +839,8 @@ class _ProxySession {
       delay = _proxy._retryDelay * multiplier;
     }
     if (_proxy._refreshIntervalOverride == null &&
-        _currentTarget.expireSeconds > 0 &&
-        _currentTargetStartedAt != null) {
-      final elapsed = DateTime.now().difference(_currentTargetStartedAt!);
+        _currentTarget.expireSeconds > 0) {
+      final elapsed = _proxy._now().difference(_currentTargetIssuedAt);
       final remaining =
           Duration(seconds: _currentTarget.expireSeconds) - elapsed;
       final halfRemaining = remaining ~/ 2;
@@ -828,6 +894,7 @@ class _ProxySession {
       _handingOver = false;
       return;
     }
+    final nextTargetIssuedAt = nextTarget.issuedAt ?? _proxy._now();
 
     final opened = await _proxy._openCandidateUpstream(
       nextTarget,
@@ -849,6 +916,7 @@ class _ProxySession {
 
     _secondary = opened;
     _secondaryTarget = nextTarget;
+    _secondaryTargetIssuedAt = nextTargetIssuedAt;
     _stitcher.beginHandover();
     _armHandoverTimeout(_proxy._handoverTimeout);
     _attachUpstream(opened);

@@ -878,4 +878,361 @@ void main() {
     expect(proxy.handoverCount, greaterThanOrEqualTo(1));
     expect(proxy.activeTarget.expireSeconds, 2);
   });
+
+  test(
+    'reconnecting to activeTarget deducts elapsed lifetime and proactively refreshes when expired',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      final hitCounts = <String, int>{'/v0.flv': 0, '/v1.flv': 0, '/v2.flv': 0};
+      final openResponses = <HttpResponse>[];
+      addTearDown(() async {
+        for (final r in List<HttpResponse>.from(openResponses)) {
+          await r.close().catchError((_) {});
+        }
+      });
+
+      server.listen((req) {
+        final path = req.uri.path;
+        hitCounts[path] = (hitCounts[path] ?? 0) + 1;
+        final response = req.response;
+        openResponses.add(response);
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, 'video/x-flv');
+        response.bufferOutput = false;
+        response.add(buildFlvHeader());
+        response.add(
+          buildFlvTag(type: 18, timestamp: 0, payload: [0x02, 0x00, 0x01]),
+        );
+        response.add(
+          buildFlvTag(
+            type: 8,
+            timestamp: 100,
+            payload: [0xAF, 0x00, 0x11, 0x90],
+          ),
+        );
+        response.add(
+          buildFlvTag(
+            type: 9,
+            timestamp: 100,
+            payload: [0x17, 0x00, 0x00, 0x00, 0x00, 0x01],
+          ),
+        );
+
+        var frame = 0;
+        final timer = Timer.periodic(const Duration(milliseconds: 25), (
+          t,
+        ) async {
+          if (frame >= 80) {
+            t.cancel();
+            openResponses.remove(response);
+            await response.close().catchError((_) {});
+            return;
+          }
+          final ts = 10000 + frame * 33;
+          try {
+            response.add(
+              buildFlvTag(
+                type: 9,
+                timestamp: ts,
+                payload: [
+                  frame % 5 == 0 ? 0x17 : 0x27,
+                  0x01,
+                  0x00,
+                  0x00,
+                  0x00,
+                  0x00,
+                  frame,
+                ],
+              ),
+            );
+          } catch (_) {
+            t.cancel();
+            openResponses.remove(response);
+            return;
+          }
+          frame += 1;
+        });
+
+        unawaited(
+          response.done.then(
+            (_) {
+              timer.cancel();
+              openResponses.remove(response);
+            },
+            onError: (_) {
+              timer.cancel();
+              openResponses.remove(response);
+            },
+          ),
+        );
+      });
+
+      final t0 = DateTime(2027, 1, 1, 12, 0, 0);
+      var now = t0;
+      var resolveIndex = 0;
+      final proxy = LocalFlvProxy(
+        initialTarget: FlvUpstreamTarget(
+          url: 'http://127.0.0.1:${server.port}/v0.flv?expire=300',
+          headers: const {},
+          expireSeconds: 300,
+          issuedAt: t0,
+        ),
+        clock: () => now,
+        resolveNextTarget: () async {
+          resolveIndex += 1;
+          return FlvUpstreamTarget(
+            url:
+                'http://127.0.0.1:${server.port}/v$resolveIndex.flv?expire=300',
+            headers: const {},
+            expireSeconds: 300,
+            issuedAt: now,
+          );
+        },
+      );
+
+      expect(
+        proxy.refreshDelayFor(300, issuedAt: t0),
+        const Duration(seconds: 240),
+      );
+      now = t0.add(const Duration(seconds: 100));
+      expect(
+        proxy.refreshDelayFor(300, issuedAt: t0),
+        const Duration(seconds: 140),
+      );
+      now = t0.add(const Duration(seconds: 280));
+      expect(proxy.refreshDelayFor(300, issuedAt: t0), Duration.zero);
+
+      now = t0;
+      final uri = await proxy.start();
+      addTearDown(proxy.close);
+
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      addTearDown(() => client.close(force: true));
+
+      // Client 1 在 T0 建立首连，随后断开
+      final resp1 = await (await client.getUrl(uri)).close();
+      expect(resp1.statusCode, HttpStatus.ok);
+      final sub1 = resp1.listen((_) {});
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await sub1.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(proxy.handoverCount, 0);
+
+      // 推进到 T0+280s（剩余 20s < 提前量 60s），Client 2 重连后应立即续期到 v1
+      now = t0.add(const Duration(seconds: 280));
+      final resp2 = await (await client.getUrl(uri)).close();
+      expect(resp2.statusCode, HttpStatus.ok);
+      final sub2 = resp2.listen((_) {});
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (proxy.handoverCount < 1 && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      await sub2.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(proxy.handoverCount, greaterThanOrEqualTo(1));
+      expect(proxy.activeTarget.url, contains('/v1.flv'));
+      expect(proxy.activeTargetIssuedAt, now);
+
+      final v1HitsBeforeClient3 = hitCounts['/v1.flv']!;
+
+      // 再推进 310s，v1 已过期，Client 3 重连应先刷新为 v2 而不是先连过期 v1
+      now = now.add(const Duration(seconds: 310));
+      final resp3 = await (await client.getUrl(uri)).close();
+      expect(resp3.statusCode, HttpStatus.ok);
+      final sub3 = resp3.listen((_) {});
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await sub3.cancel();
+
+      expect(proxy.activeTarget.url, contains('/v2.flv'));
+      expect(hitCounts['/v1.flv'], v1HitsBeforeClient3);
+      expect(hitCounts['/v2.flv'], greaterThanOrEqualTo(1));
+    },
+  );
+
+  test(
+    'skips header-only immediate-EOF candidate on initial connect and handover',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      var headerOnlyHits = 0;
+      var validHits = 0;
+      final openResponses = <HttpResponse>[];
+      addTearDown(() async {
+        for (final r in List<HttpResponse>.from(openResponses)) {
+          await r.close().catchError((_) {});
+        }
+      });
+
+      server.listen((req) async {
+        final path = req.uri.path;
+        final response = req.response;
+        if (path == '/header-only.flv') {
+          headerOnlyHits += 1;
+          response.statusCode = HttpStatus.ok;
+          response.headers.set(HttpHeaders.contentTypeHeader, 'video/x-flv');
+          response.add(buildFlvHeader());
+          await response.close();
+          return;
+        }
+
+        if (path == '/valid.flv') {
+          validHits += 1;
+        }
+
+        openResponses.add(response);
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, 'video/x-flv');
+        response.bufferOutput = false;
+        response.add(buildFlvHeader());
+        response.add(
+          buildFlvTag(type: 18, timestamp: 0, payload: [0x02, 0x00, 0x01]),
+        );
+        response.add(
+          buildFlvTag(
+            type: 8,
+            timestamp: 100,
+            payload: [0xAF, 0x00, 0x11, 0x90],
+          ),
+        );
+        response.add(
+          buildFlvTag(
+            type: 9,
+            timestamp: 100,
+            payload: [0x17, 0x00, 0x00, 0x00, 0x00, 0x01],
+          ),
+        );
+
+        var frame = path == '/valid.flv' && req.uri.queryParameters['p'] == 'b'
+            ? 5
+            : 0;
+        final endFrame = path == '/primary.flv' ? 12 : 16;
+        final timer = Timer.periodic(const Duration(milliseconds: 25), (
+          t,
+        ) async {
+          if (frame >= endFrame) {
+            t.cancel();
+            openResponses.remove(response);
+            await response.close().catchError((_) {});
+            return;
+          }
+          final ts = 10000 + frame * 33;
+          try {
+            response.add(
+              buildFlvTag(
+                type: 9,
+                timestamp: ts,
+                payload: [
+                  frame % 5 == 0 ? 0x17 : 0x27,
+                  0x01,
+                  0x00,
+                  0x00,
+                  0x00,
+                  0x00,
+                  frame,
+                ],
+              ),
+            );
+          } catch (_) {
+            t.cancel();
+            openResponses.remove(response);
+            return;
+          }
+          frame += 1;
+        });
+
+        unawaited(
+          response.done.then(
+            (_) {
+              timer.cancel();
+              openResponses.remove(response);
+            },
+            onError: (_) {
+              timer.cancel();
+              openResponses.remove(response);
+            },
+          ),
+        );
+      });
+
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      addTearDown(() => client.close(force: true));
+
+      // Part A: 首连跳过仅返回 FLV Header 后立刻 EOF 的候选
+      final proxyA = LocalFlvProxy(
+        initialTarget: FlvUpstreamTarget(
+          url: 'http://127.0.0.1:${server.port}/header-only.flv?p=a',
+          headers: const {},
+          expireSeconds: 300,
+          fallbackUrls: ['http://127.0.0.1:${server.port}/valid.flv?p=a'],
+        ),
+        resolveNextTarget: () async => null,
+      );
+      final uriA = await proxyA.start();
+      addTearDown(proxyA.close);
+
+      final respA = await (await client.getUrl(uriA)).close();
+      expect(respA.statusCode, HttpStatus.ok);
+      final bytesA = await respA.fold<List<int>>(
+        [],
+        (acc, c) => acc..addAll(c),
+      );
+      final tagsA = FlvStreamParser().addChunk(bytesA);
+      final videoIdsA = tagsA
+          .where((t) => t.isVideo && t.isMediaData)
+          .map((t) => t.payload[6])
+          .toList();
+      expect(headerOnlyHits, 1);
+      expect(validHits, 1);
+      expect(videoIdsA, List<int>.generate(16, (i) => i));
+
+      // Part B: 交接阶段同样在探测期跳过 header-only 候选，首轮即切换至 valid.flv
+      var resolveCalls = 0;
+      final proxyB = LocalFlvProxy(
+        initialTarget: FlvUpstreamTarget(
+          url: 'http://127.0.0.1:${server.port}/primary.flv?expire=300',
+          headers: const {},
+          expireSeconds: 300,
+        ),
+        resolveNextTarget: () async {
+          resolveCalls += 1;
+          if (resolveCalls > 1) {
+            return null;
+          }
+          return FlvUpstreamTarget(
+            url: 'http://127.0.0.1:${server.port}/header-only.flv?p=b',
+            headers: const {},
+            expireSeconds: 300,
+            fallbackUrls: ['http://127.0.0.1:${server.port}/valid.flv?p=b'],
+          );
+        },
+        refreshIntervalOverride: const Duration(milliseconds: 100),
+        retryDelay: const Duration(milliseconds: 50),
+      );
+      final uriB = await proxyB.start();
+      addTearDown(proxyB.close);
+
+      final respB = await (await client.getUrl(uriB)).close();
+      expect(respB.statusCode, HttpStatus.ok);
+      final bytesB = await respB.fold<List<int>>(
+        [],
+        (acc, c) => acc..addAll(c),
+      );
+      final tagsB = FlvStreamParser().addChunk(bytesB);
+      final videoIdsB = tagsB
+          .where((t) => t.isVideo && t.isMediaData)
+          .map((t) => t.payload[6])
+          .toList();
+
+      expect(headerOnlyHits, 2);
+      expect(validHits, 2);
+      // resolveCalls==1 时即在探测期跳过 header-only 并切到 valid；
+      // 后续 refreshIntervalOverride 再次触发时返回 null 不再产生新请求。
+      expect(proxyB.handoverCount, 1);
+      expect(videoIdsB, List<int>.generate(16, (i) => i));
+    },
+  );
 }
