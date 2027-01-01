@@ -50,7 +50,7 @@ typedef FlvTargetSwitchedCallback = void Function(FlvUpstreamTarget target);
 /// 静默获取新流地址并在 FLV Tag 级完成关键帧无感切换，全程不打断播放器管线。
 class LocalFlvProxy {
   LocalFlvProxy({
-    required this._initialTarget,
+    required FlvUpstreamTarget initialTarget,
     required this._resolveNextTarget,
     this._onTargetSwitched,
     @visibleForTesting this._refreshIntervalOverride,
@@ -58,12 +58,11 @@ class LocalFlvProxy {
     this._handoverTimeout = const Duration(seconds: 15),
     this._retryDelay = const Duration(seconds: 5),
     this._maxHandoverRetries = 3,
-  });
+  }) : _activeTarget = initialTarget;
 
   static const int _maxRedirects = 5;
   static const Duration _awaitingPrimaryCloseTimeout = Duration(seconds: 5);
 
-  final FlvUpstreamTarget _initialTarget;
   final FlvTargetResolver _resolveNextTarget;
   final FlvTargetSwitchedCallback? _onTargetSwitched;
   final Duration? _refreshIntervalOverride;
@@ -72,6 +71,7 @@ class LocalFlvProxy {
   final Duration _retryDelay;
   final int _maxHandoverRetries;
 
+  FlvUpstreamTarget _activeTarget;
   HttpServer? _server;
   HttpClient? _client;
   String? _path;
@@ -79,6 +79,9 @@ class LocalFlvProxy {
   _ProxySession? _activeSession;
   bool _closed = false;
   int _handoverCount = 0;
+
+  @visibleForTesting
+  FlvUpstreamTarget get activeTarget => _activeTarget;
 
   Uri? get streamUri => _streamUri;
   bool get isClosed => _closed;
@@ -119,67 +122,122 @@ class LocalFlvProxy {
 
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
-    if (_closed || request.uri.path != _path) {
-      response.statusCode = HttpStatus.notFound;
-      await response.close().catchError((_) {});
-      return;
-    }
+    _UpstreamStream? opened;
+    _ProxySession? createdSession;
+    try {
+      if (_closed || request.uri.path != _path) {
+        response.statusCode = HttpStatus.notFound;
+        await response.close().catchError((_) {});
+        return;
+      }
 
-    if (request.method == 'HEAD') {
+      if (request.method == 'HEAD') {
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, 'video/x-flv');
+        response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+        await response.close().catchError((_) {});
+        return;
+      }
+
+      if (request.method != 'GET') {
+        response.statusCode = HttpStatus.methodNotAllowed;
+        await response.close().catchError((_) {});
+        return;
+      }
+
+      final previousSession = _activeSession;
+      _activeSession = null;
+      if (previousSession != null) {
+        await previousSession.close();
+      }
+
+      if (_closed) {
+        response.statusCode = HttpStatus.serviceUnavailable;
+        await response.close().catchError((_) {});
+        return;
+      }
+
+      var sessionTarget = _activeTarget;
+      opened = await _openCandidateUpstream(sessionTarget);
+      if (opened == null && !_closed) {
+        FlvUpstreamTarget? fresh;
+        try {
+          fresh = await _resolveNextTarget();
+        } catch (_) {
+          fresh = null;
+        }
+        if (fresh != null && !_closed) {
+          opened = await _openCandidateUpstream(fresh);
+          if (opened != null && !_closed) {
+            _activeTarget = fresh;
+            sessionTarget = fresh;
+            _onTargetSwitched?.call(fresh);
+          }
+        }
+      }
+
+      if (opened == null || _closed) {
+        if (opened != null) {
+          await opened.cancel();
+          opened = null;
+        }
+        response.statusCode = _closed
+            ? HttpStatus.serviceUnavailable
+            : HttpStatus.badGateway;
+        await response.close().catchError((_) {});
+        return;
+      }
+
       response.statusCode = HttpStatus.ok;
       response.headers.set(HttpHeaders.contentTypeHeader, 'video/x-flv');
       response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-      await response.close().catchError((_) {});
-      return;
-    }
+      response.bufferOutput = false;
 
-    if (request.method != 'GET') {
-      response.statusCode = HttpStatus.methodNotAllowed;
-      await response.close().catchError((_) {});
-      return;
-    }
-
-    final previousSession = _activeSession;
-    _activeSession = null;
-    if (previousSession != null) {
-      await previousSession.close();
-    }
-
-    if (_closed) {
-      response.statusCode = HttpStatus.serviceUnavailable;
-      await response.close().catchError((_) {});
-      return;
-    }
-
-    final opened = await _openCandidateUpstream(_initialTarget);
-    if (opened == null || _closed) {
-      if (opened != null) {
+      createdSession = _ProxySession(
+        proxy: this,
+        response: response,
+        initialTarget: sessionTarget,
+        initialUpstream: opened,
+      );
+      opened = null;
+      _activeSession = createdSession;
+      createdSession.start();
+    } catch (_) {
+      if (createdSession != null) {
+        await createdSession.close();
+      } else if (opened != null) {
         await opened.cancel();
       }
-      response.statusCode = HttpStatus.badGateway;
+      try {
+        response.statusCode = HttpStatus.internalServerError;
+      } catch (_) {}
       await response.close().catchError((_) {});
-      return;
     }
+  }
 
-    response.statusCode = HttpStatus.ok;
-    response.headers.set(HttpHeaders.contentTypeHeader, 'video/x-flv');
-    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-    response.bufferOutput = false;
-
-    final session = _ProxySession(
-      proxy: this,
-      response: response,
-      initialTarget: _initialTarget,
-      initialUpstream: opened,
-    );
-    _activeSession = session;
-    session.start();
+  static String _candidateKey(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasScheme) {
+      return rawUrl;
+    }
+    return '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}:${uri.port}${uri.path}';
   }
 
   Future<_UpstreamStream?> _openCandidateUpstream(
-    FlvUpstreamTarget target,
-  ) async {
+    FlvUpstreamTarget target, {
+    Set<String> deprioritizedKeys = const {},
+    void Function(String url)? onCandidateFailed,
+  }) async {
+    final preferred = <String>[];
+    final deprioritized = <String>[];
     for (final candidateUrl in target.candidateUrls) {
+      if (deprioritizedKeys.contains(_candidateKey(candidateUrl))) {
+        deprioritized.add(candidateUrl);
+      } else {
+        preferred.add(candidateUrl);
+      }
+    }
+    for (final candidateUrl in [...preferred, ...deprioritized]) {
       if (_closed) {
         return null;
       }
@@ -187,6 +245,7 @@ class LocalFlvProxy {
       if (stream != null) {
         return stream;
       }
+      onCandidateFailed?.call(candidateUrl);
     }
     return null;
   }
@@ -247,10 +306,10 @@ class LocalFlvProxy {
           return null;
         }
 
-        return _UpstreamStream(
+        return _probeFlvStream(
           response: response,
+          candidateUrl: rawUrl,
           resolvedUrl: currentUri.toString(),
-          parser: FlvStreamParser(),
         );
       } catch (_) {
         if (response != null) {
@@ -265,12 +324,83 @@ class LocalFlvProxy {
     return null;
   }
 
+  Future<_UpstreamStream?> _probeFlvStream({
+    required HttpClientResponse response,
+    required String candidateUrl,
+    required String resolvedUrl,
+  }) async {
+    final stream = _UpstreamStream(
+      response: response,
+      candidateUrl: candidateUrl,
+      resolvedUrl: resolvedUrl,
+      parser: FlvStreamParser(),
+    );
+    final ready = Completer<bool>();
+    void finish(bool ok) {
+      if (!ready.isCompleted) {
+        ready.complete(ok);
+      }
+    }
+
+    StreamSubscription<List<int>>? subscription;
+    subscription = response.listen(
+      (chunk) {
+        if (_closed) {
+          subscription?.pause();
+          finish(false);
+          return;
+        }
+        if (chunk.isEmpty) {
+          return;
+        }
+        try {
+          final tags = stream.parser.addChunk(chunk);
+          if (tags.isNotEmpty) {
+            stream.initialTags.addAll(tags);
+          }
+        } on FormatException {
+          subscription?.pause();
+          finish(false);
+          return;
+        }
+        if (stream.parser.headerBytes != null) {
+          subscription?.pause();
+          finish(true);
+        }
+      },
+      onError: (_) {
+        stream.endedBeforeAttach = true;
+        finish(false);
+      },
+      onDone: () {
+        stream.endedBeforeAttach = true;
+        finish(stream.parser.headerBytes != null);
+      },
+      cancelOnError: true,
+    );
+    stream.subscription = subscription;
+
+    final ok = await ready.future.timeout(
+      _connectTimeout,
+      onTimeout: () => false,
+    );
+    if (!ok || _closed || stream.parser.headerBytes == null) {
+      await stream.cancel();
+      return null;
+    }
+    return stream;
+  }
+
   Future<void> _discardResponse(HttpClientResponse response) async {
     try {
       final sub = response.listen((_) {}, onError: (_) {});
       await sub.cancel();
     } catch (_) {}
   }
+
+  @visibleForTesting
+  Duration? refreshDelayFor(int expireSeconds) =>
+      _refreshDelayFor(expireSeconds);
 
   Duration? _refreshDelayFor(int expireSeconds) {
     final override = _refreshIntervalOverride;
@@ -281,7 +411,10 @@ class LocalFlvProxy {
       return null;
     }
     final lead = (expireSeconds ~/ 4).clamp(15, 60).toInt();
-    final waitSeconds = (expireSeconds - lead).clamp(3, expireSeconds).toInt();
+    final minWait = expireSeconds < 3 ? 1 : 3;
+    final waitSeconds = (expireSeconds - lead)
+        .clamp(minWait, expireSeconds)
+        .toInt();
     return Duration(seconds: waitSeconds);
   }
 
@@ -320,14 +453,18 @@ class LocalFlvProxy {
 class _UpstreamStream {
   _UpstreamStream({
     required this.response,
+    required this.candidateUrl,
     required this.resolvedUrl,
     required this.parser,
   });
 
   final HttpClientResponse response;
+  final String candidateUrl;
   final String resolvedUrl;
   final FlvStreamParser parser;
+  final List<FlvTag> initialTags = [];
   StreamSubscription<List<int>>? subscription;
+  bool endedBeforeAttach = false;
   bool _cancelled = false;
 
   Future<void> cancel() async {
@@ -365,6 +502,8 @@ class _ProxySession {
 
   FlvUpstreamTarget _currentTarget;
   FlvUpstreamTarget? _secondaryTarget;
+  DateTime? _currentTargetStartedAt;
+  final Set<String> _failedHandoverCandidateKeys = <String>{};
   _UpstreamStream? _primary;
   _UpstreamStream? _secondary;
 
@@ -385,17 +524,57 @@ class _ProxySession {
       unawaited(close());
       return;
     }
+    _currentTargetStartedAt = DateTime.now();
     _attachUpstream(primary);
     _scheduleNextRefresh(_currentTarget.expireSeconds);
   }
 
   void _attachUpstream(_UpstreamStream stream) {
-    stream.subscription = stream.response.listen(
-      (chunk) => _onChunk(stream, chunk),
-      onError: (_) => _onUpstreamEnded(stream),
-      onDone: () => _onUpstreamEnded(stream),
-      cancelOnError: true,
-    );
+    final isPrimary = identical(stream, _primary);
+    final isSecondary = identical(stream, _secondary);
+    if (_closed || (!isPrimary && !isSecondary)) {
+      unawaited(stream.cancel());
+      return;
+    }
+
+    if (isPrimary && stream.parser.headerBytes != null) {
+      final headerResult = _stitcher.onPrimaryHeader(
+        stream.parser.headerBytes!,
+      );
+      _emit(headerResult.chunksToEmit);
+    }
+
+    if (stream.initialTags.isNotEmpty) {
+      final tags = List<FlvTag>.from(stream.initialTags);
+      stream.initialTags.clear();
+      final keepGoing = _processParsedTags(stream, tags);
+      if (!keepGoing ||
+          _closed ||
+          (!identical(stream, _primary) && !identical(stream, _secondary))) {
+        return;
+      }
+    }
+
+    if (stream.endedBeforeAttach) {
+      _onUpstreamEnded(stream);
+      return;
+    }
+
+    final sub = stream.subscription;
+    if (sub == null) {
+      stream.subscription = stream.response.listen(
+        (chunk) => _onChunk(stream, chunk),
+        onError: (_) => _onUpstreamEnded(stream),
+        onDone: () => _onUpstreamEnded(stream),
+        cancelOnError: true,
+      );
+      return;
+    }
+
+    sub.onData((chunk) => _onChunk(stream, chunk));
+    sub.onError((Object _, StackTrace _) => _onUpstreamEnded(stream));
+    sub.onDone(() => _onUpstreamEnded(stream));
+    sub.resume();
   }
 
   void _onChunk(_UpstreamStream stream, List<int> chunk) {
@@ -408,7 +587,6 @@ class _ProxySession {
       return;
     }
 
-    final hadHeader = stream.parser.headerBytes != null;
     final List<FlvTag> tags;
     try {
       tags = stream.parser.addChunk(chunk);
@@ -417,36 +595,31 @@ class _ProxySession {
       return;
     }
 
-    if (!hadHeader &&
-        stream.parser.headerBytes != null &&
-        identical(stream, _primary)) {
-      final headerResult = _stitcher.onPrimaryHeader(
-        stream.parser.headerBytes!,
-      );
-      _emit(headerResult.chunksToEmit);
-    }
+    _processParsedTags(stream, tags);
+  }
 
+  bool _processParsedTags(_UpstreamStream stream, List<FlvTag> tags) {
     for (final tag in tags) {
       if (_closed) {
-        return;
+        return false;
       }
       if (identical(stream, _primary)) {
         final result = _stitcher.onPrimaryTag(tag);
         _emit(result.chunksToEmit);
         if (result.promotedSecondary) {
           _promoteSecondaryToPrimary(closeOldPrimary: true);
-          return;
+          return false;
         }
         if (result.closePrimary) {
           _closePrimaryWaitForSecondary();
-          return;
+          return false;
         }
       } else if (identical(stream, _secondary)) {
         final result = _stitcher.onSecondaryTag(tag);
         _emit(result.chunksToEmit);
         if (result.abortSecondary) {
           _abortSecondary(allowRetry: true);
-          return;
+          return false;
         }
         if (result.promotedSecondary) {
           _promoteSecondaryToPrimary(closeOldPrimary: result.closePrimary);
@@ -454,9 +627,10 @@ class _ProxySession {
           continue;
         }
       } else {
-        return;
+        return false;
       }
     }
+    return true;
   }
 
   void _onUpstreamEnded(_UpstreamStream stream) {
@@ -522,6 +696,8 @@ class _ProxySession {
     _handingOver = false;
     _awaitingSecondaryAfterPrimaryClose = false;
     _handoverRetries = 0;
+    _failedHandoverCandidateKeys.clear();
+    _currentTargetStartedAt = DateTime.now();
 
     if (closeOldPrimary && oldPrimary != null) {
       unawaited(oldPrimary.cancel());
@@ -529,6 +705,7 @@ class _ProxySession {
 
     if (nextTarget != null) {
       _currentTarget = nextTarget;
+      _proxy._activeTarget = nextTarget;
       _proxy._handoverCount += 1;
       _proxy._onTargetSwitched?.call(nextTarget);
     }
@@ -545,6 +722,9 @@ class _ProxySession {
     _secondaryTarget = null;
     _handingOver = false;
     if (oldSecondary != null) {
+      _failedHandoverCandidateKeys.add(
+        LocalFlvProxy._candidateKey(oldSecondary.candidateUrl),
+      );
       unawaited(oldSecondary.cancel());
     }
 
@@ -577,11 +757,34 @@ class _ProxySession {
   void _scheduleRetry() {
     _retryTimer?.cancel();
     _retryTimer = null;
-    if (_closed || _handoverRetries >= _proxy._maxHandoverRetries) {
+    if (_closed || _primary == null) {
       return;
     }
     _handoverRetries += 1;
-    _retryTimer = Timer(_proxy._retryDelay, () {
+    Duration delay;
+    if (_handoverRetries <= _proxy._maxHandoverRetries) {
+      delay = _proxy._retryDelay;
+    } else {
+      final overflow = (_handoverRetries - _proxy._maxHandoverRetries)
+          .clamp(1, 3)
+          .toInt();
+      final multiplier = min(4, 1 << overflow);
+      delay = _proxy._retryDelay * multiplier;
+    }
+    if (_proxy._refreshIntervalOverride == null &&
+        _currentTarget.expireSeconds > 0 &&
+        _currentTargetStartedAt != null) {
+      final elapsed = DateTime.now().difference(_currentTargetStartedAt!);
+      final remaining =
+          Duration(seconds: _currentTarget.expireSeconds) - elapsed;
+      final halfRemaining = remaining ~/ 2;
+      if (remaining > _proxy._retryDelay && delay > halfRemaining) {
+        delay = halfRemaining > _proxy._retryDelay
+            ? halfRemaining
+            : _proxy._retryDelay;
+      }
+    }
+    _retryTimer = Timer(delay, () {
       unawaited(_startHandover());
     });
   }
@@ -626,7 +829,12 @@ class _ProxySession {
       return;
     }
 
-    final opened = await _proxy._openCandidateUpstream(nextTarget);
+    final opened = await _proxy._openCandidateUpstream(
+      nextTarget,
+      deprioritizedKeys: _failedHandoverCandidateKeys,
+      onCandidateFailed: (url) =>
+          _failedHandoverCandidateKeys.add(LocalFlvProxy._candidateKey(url)),
+    );
     if (_closed) {
       if (opened != null) {
         await opened.cancel();
