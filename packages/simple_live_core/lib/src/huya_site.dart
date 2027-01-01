@@ -321,6 +321,29 @@ class HuyaSite implements LiveSite {
     return LiveCategoryResult(hasMore: hasMore, items: items);
   }
 
+  /// 从虎牙房间数据提取分区名，轮播房等场景下 tLiveInfo 缺失时回退到 tReplayInfo。
+  static String? extractCategoryName(dynamic roomInfo) {
+    if (roomInfo is! Map) {
+      return null;
+    }
+    final info = roomInfo["roomInfo"];
+    if (info is! Map) {
+      return null;
+    }
+    final tLiveInfo = info["tLiveInfo"];
+    final liveGame = tLiveInfo is Map
+        ? (tLiveInfo["sGameFullName"]?.toString().trim() ?? "")
+        : "";
+    if (liveGame.isNotEmpty) {
+      return liveGame;
+    }
+    final tReplayInfo = info["tReplayInfo"];
+    final replayGame = tReplayInfo is Map
+        ? (tReplayInfo["sGameFullName"]?.toString().trim() ?? "")
+        : "";
+    return replayGame.isEmpty ? null : replayGame;
+  }
+
   @override
   Future<LiveRoomDetail> getRoomDetail({required String roomId}) async {
     var roomInfo = await _getRoomInfo(roomId);
@@ -373,8 +396,6 @@ class HuyaSite implements LiveSite {
         ? startTime.toString()
         : null;
 
-    final gameFullName = tLiveInfo["sGameFullName"]?.toString().trim() ?? "";
-
     return LiveRoomDetail(
       cover: tLiveInfo["sScreenshot"].toString(),
       online: tLiveInfo["lTotalCount"],
@@ -399,7 +420,7 @@ class HuyaSite implements LiveSite {
         subSid: subSid ?? 0,
       ),
       url: "https://www.huya.com/$roomId",
-      categoryName: gameFullName.isEmpty ? null : gameFullName,
+      categoryName: extractCategoryName(roomInfo),
       showTime: liveStatus == 2 ? showTime : null,
     );
   }
