@@ -226,6 +226,19 @@ class DouyuSite implements LiveSite {
     return int.tryParse(value?.toString() ?? "") ?? 0;
   }
 
+  /// 从斗鱼 h5room 接口结果安全提取分区名称。
+  static String? extractCategoryName(dynamic h5RoomInfo) {
+    if (h5RoomInfo is! Map) {
+      return null;
+    }
+    final data = h5RoomInfo["data"];
+    if (data is! Map) {
+      return null;
+    }
+    final gameName = data["game_name"]?.toString().trim() ?? "";
+    return gameName.isEmpty ? null : gameName;
+  }
+
   @override
   Future<LiveRoomDetail> getRoomDetail({required String roomId}) async {
     Map roomInfo = await _getRoomInfo(roomId);
@@ -239,7 +252,8 @@ class DouyuSite implements LiveSite {
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 Edg/114.0.1823.43',
       },
     );
-    String? showTime = h5RoomInfo["data"]?["show_time"]?.toString();
+    final h5Data = h5RoomInfo["data"];
+    String? showTime = h5Data is Map ? h5Data["show_time"]?.toString() : null;
 
     var jsEncResult = await HttpClient.instance.getText(
       "https://www.douyu.com/swf_api/homeH5Enc?rids=$roomId",
@@ -251,7 +265,6 @@ class DouyuSite implements LiveSite {
       },
     );
     var crptext = json.decode(jsEncResult)["data"]["room$roomId"].toString();
-    final gameName = h5RoomInfo["data"]?["game_name"]?.toString().trim() ?? "";
 
     return LiveRoomDetail(
       cover: roomInfo["room_pic"].toString(),
@@ -268,7 +281,7 @@ class DouyuSite implements LiveSite {
       danmakuData: roomInfo["room_id"].toString(),
       data: DouyuSign.getSign(crptext, roomInfo["room_id"].toString()),
       url: "https://www.douyu.com/$roomId",
-      categoryName: gameName.isEmpty ? null : gameName,
+      categoryName: extractCategoryName(h5RoomInfo),
       isRecord: _intValue(roomInfo["videoLoop"]) == 1,
       showTime: showTime,
     );

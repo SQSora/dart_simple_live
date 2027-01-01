@@ -1178,6 +1178,128 @@ void main() {
     }
   });
 
+  testWidgets(
+    'resize handle stays visible while dragging outside and resets after unmount',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      try {
+        await tester.pumpWidget(buildLiveRoomPage());
+        await tester.pump();
+
+        final resizeHandle = find.byKey(
+          const Key("live_room_side_resize_handle"),
+        );
+        final panelFinder = find.byKey(const Key("live_room_side_panel"));
+        AnimatedOpacity indicator() => tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: resizeHandle,
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        final handleCenter = tester.getCenter(resizeHandle);
+        await mouse.addPointer(location: handleCenter);
+        await mouse.down(handleCenter);
+        // DragStartBehavior.start 会在首个超过阈值的 move 触发 start，
+        // 后续 move 才触发 onHorizontalDragUpdate。
+        await mouse.moveBy(const Offset(-24, 0));
+        await mouse.moveBy(const Offset(-56, 0));
+        await tester.pumpAndSettle();
+        expect(indicator().opacity, 1);
+        expect(tester.widget<SizedBox>(panelFinder).width, greaterThan(300));
+
+        await tester.runAsync(() async {
+          await mouse.up();
+          await DBService.instance.settingsBox.flush();
+        });
+        await mouse.moveTo(const Offset(1, 1));
+        await tester.pumpAndSettle();
+        expect(indicator().opacity, 0);
+
+        final nextCenter = tester.getCenter(resizeHandle);
+        await mouse.moveTo(nextCenter);
+        await mouse.down(nextCenter);
+        await mouse.moveBy(const Offset(-24, 0));
+        await mouse.moveBy(const Offset(-16, 0));
+        await tester.pump();
+        expect(indicator().opacity, 1);
+
+        tester.view.physicalSize = const Size(600, 900);
+        await tester.pump();
+        expect(resizeHandle, findsNothing);
+
+        tester.view.physicalSize = const Size(1400, 900);
+        await tester.pump();
+        expect(indicator().opacity, 0);
+        await tester.runAsync(() async {
+          await mouse.up();
+          await DBService.instance.settingsBox.flush();
+        });
+        await mouse.moveTo(const Offset(1, 1));
+        await tester.pumpAndSettle();
+        expect(indicator().opacity, 0);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
+    'tablet wide layout resize handle shows indicator while dragging',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      tester.view.physicalSize = const Size(960, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      try {
+        await tester.pumpWidget(buildLiveRoomPage());
+        await tester.pump();
+
+        expect(find.byKey(const Key("live_room_wide_layout")), findsOneWidget);
+        final resizeHandle = find.byKey(
+          const Key("live_room_side_resize_handle"),
+        );
+        final panelFinder = find.byKey(const Key("live_room_side_panel"));
+        AnimatedOpacity indicator() => tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: resizeHandle,
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(resizeHandle, findsOneWidget);
+        expect(indicator().opacity, 0);
+
+        final touch = await tester.startGesture(
+          tester.getCenter(resizeHandle),
+          kind: PointerDeviceKind.touch,
+        );
+        await touch.moveBy(const Offset(-24, 0));
+        await touch.moveBy(const Offset(-40, 0));
+        await tester.pumpAndSettle();
+        expect(indicator().opacity, 1);
+        expect(tester.widget<SizedBox>(panelFinder).width, greaterThan(300));
+
+        await tester.runAsync(() async {
+          await touch.up();
+          await DBService.instance.settingsBox.flush();
+        });
+        await tester.pumpAndSettle();
+        expect(indicator().opacity, 0);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
   testWidgets('chat bubble opens the shared message panel', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

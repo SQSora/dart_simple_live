@@ -304,7 +304,12 @@ class DouyinSite implements LiveSite {
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
-      categoryName: _categoryNameOf(room),
+      categoryName: extractCategoryName(
+        room,
+        partitionRoadMap: roomData["data"] is Map
+            ? roomData["data"]["partition_road_map"]
+            : null,
+      ),
       introduction: owner["signature"].toString(),
       notice: "",
       danmakuData: DouyinDanmakuArgs(
@@ -368,7 +373,10 @@ class DouyinSite implements LiveSite {
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
-      categoryName: _categoryNameOf(roomData),
+      categoryName: extractCategoryName(
+        roomData,
+        partitionRoadMap: data["partition_road_map"],
+      ),
       introduction: owner?["signature"]?.toString() ?? "",
       notice: "",
       danmakuData: DouyinDanmakuArgs(
@@ -387,13 +395,14 @@ class DouyinSite implements LiveSite {
   /// - 返回直播间信息
   Future<LiveRoomDetail> _getRoomDetailByWebRidHtml(String webRid) async {
     var roomData = await _getRoomDataByHtml(webRid);
-    var roomId = roomData["roomStore"]["roomInfo"]["room"]["id_str"].toString();
+    final roomInfo = roomData["roomStore"]["roomInfo"];
+    var roomId = roomInfo["room"]["id_str"].toString();
     var userUniqueId = roomData["userStore"]["odin"]["user_unique_id"]
         .toString();
 
-    var room = roomData["roomStore"]["roomInfo"]["room"];
+    var room = roomInfo["room"];
     var owner = room["owner"];
-    var anchor = roomData["roomStore"]["roomInfo"]["anchor"];
+    var anchor = roomInfo["anchor"];
     var roomStatus = (asT<int?>(room["status"]) ?? 0) == 2;
 
     // 主要是为了获取cookie,用于弹幕websocket连接
@@ -414,7 +423,12 @@ class DouyinSite implements LiveSite {
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
-      categoryName: _categoryNameOf(room),
+      categoryName: extractCategoryName(
+        room,
+        partitionRoadMap: roomInfo is Map
+            ? roomInfo["partition_road_map"]
+            : null,
+      ),
       introduction: owner?["signature"]?.toString() ?? "",
       notice: "",
       danmakuData: DouyinDanmakuArgs(
@@ -428,19 +442,51 @@ class DouyinSite implements LiveSite {
     );
   }
 
-  String? _categoryNameOf(dynamic room) {
-    if (room is! Map) {
+  /// 提取抖音直播间分区名：优先游戏标签 `game_tag_name`，
+  /// 缺失时回退到接口同级或房间内的 `partition_road_map`。
+  static String? extractCategoryName(dynamic room, {dynamic partitionRoadMap}) {
+    if (room is Map) {
+      final gameData = room["game_data"];
+      final gameTagInfo =
+          (gameData is Map ? gameData["game_tag_info"] : null) ??
+          room["game_tag_info"];
+      if (gameTagInfo is Map) {
+        final name = gameTagInfo["game_tag_name"]?.toString().trim() ?? "";
+        if (name.isNotEmpty) {
+          return name;
+        }
+      }
+    }
+
+    final roadMap =
+        partitionRoadMap ?? (room is Map ? room["partition_road_map"] : null);
+    if (roadMap is! Map) {
       return null;
     }
-    final gameData = room["game_data"];
-    final gameTagInfo =
-        (gameData is Map ? gameData["game_tag_info"] : null) ??
-        room["game_tag_info"];
-    if (gameTagInfo is! Map) {
-      return null;
+
+    final subPartition = roadMap["sub_partition"];
+    if (subPartition is Map) {
+      final nested = subPartition["partition"];
+      if (nested is Map) {
+        final title = nested["title"]?.toString().trim() ?? "";
+        if (title.isNotEmpty) {
+          return title;
+        }
+      }
+      final directSubTitle = subPartition["title"]?.toString().trim() ?? "";
+      if (directSubTitle.isNotEmpty) {
+        return directSubTitle;
+      }
     }
-    final name = gameTagInfo["game_tag_name"]?.toString().trim() ?? "";
-    return name.isEmpty ? null : name;
+
+    final partition = roadMap["partition"];
+    if (partition is Map) {
+      final title = partition["title"]?.toString().trim() ?? "";
+      if (title.isNotEmpty) {
+        return title;
+      }
+    }
+    return null;
   }
 
   /// 读取用户的唯一ID
