@@ -10,35 +10,14 @@ import 'package:simple_live_app/modules/live_room/gestures/live_gesture_platform
 import 'package:simple_live_app/modules/live_room/live_room_view_model.dart';
 import 'package:simple_live_app/modules/live_room/playback/live_playback_controller.dart';
 import 'package:simple_live_app/modules/live_room/widgets/danmaku_overlay.dart';
+import 'package:simple_live_app/modules/live_room/widgets/live_duration_text.dart';
 import 'package:simple_live_app/modules/live_room/widgets/live_room_switch_panel.dart';
 import 'package:simple_live_app/modules/live_room/widgets/quality_line_panel.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
 import 'package:simple_live_app/widgets/toast/app_toast.dart';
 
-/// 计算直播时长文本的占位宽度。
-///
-/// 数字按 0–9 中最宽字形占位，保证相同字符数下数字变化不改变宽度；
-/// 字符数增加时槽位自然变宽，允许右侧按钮随位数增长而移动。
-@visibleForTesting
-double liveDurationSlotWidth({
-  required String value,
-  required double Function(String text) measure,
-}) {
-  if (!value.contains(RegExp(r"\d"))) {
-    return measure(value);
-  }
-  var widestDigit = "0";
-  var widestWidth = -1.0;
-  for (var code = 0x30; code <= 0x39; code++) {
-    final digit = String.fromCharCode(code);
-    final width = measure(digit);
-    if (width > widestWidth) {
-      widestWidth = width;
-      widestDigit = digit;
-    }
-  }
-  return measure(value.replaceAll(RegExp(r"\d"), widestDigit));
-}
+export 'package:simple_live_app/modules/live_room/widgets/live_duration_text.dart'
+    show LiveDurationText, liveDurationSlotWidth, resolveLiveDurationTextStyle;
 
 /// 弹幕层的内边距：竖屏全屏时避开系统/挖孔区域，并叠加用户设置的边距。
 @visibleForTesting
@@ -58,23 +37,6 @@ EdgeInsets liveDanmakuPadding({
     safe.right,
     safe.bottom + bottomMargin,
   );
-}
-
-double _measureLiveDurationText(
-  String text,
-  TextStyle style,
-  TextScaler textScaler,
-  TextDirection direction,
-) {
-  final painter = TextPainter(
-    text: TextSpan(text: text, style: style),
-    textDirection: direction,
-    textScaler: textScaler,
-    maxLines: 1,
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
-  return width;
 }
 
 class LiveVideoArea extends StatefulWidget {
@@ -652,34 +614,7 @@ class _LiveVideoAreaState extends State<LiveVideoArea> {
               ),
             ValueListenableBuilder<String>(
               valueListenable: viewModel.liveDurationNotifier,
-              builder: (context, value, _) {
-                const style = TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                );
-                final textScaler = MediaQuery.textScalerOf(context);
-                final direction = Directionality.of(context);
-                final width = liveDurationSlotWidth(
-                  value: value,
-                  measure: (text) =>
-                      _measureLiveDurationText(text, style, textScaler, direction),
-                );
-                return SizedBox(
-                  width: width,
-                  height: 24,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      value,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.clip,
-                      style: style,
-                    ),
-                  ),
-                );
-              },
+              builder: (context, value, _) => LiveDurationText(value: value),
             ),
             Expanded(
               child: Row(

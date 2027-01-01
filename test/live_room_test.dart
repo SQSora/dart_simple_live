@@ -1274,7 +1274,9 @@ void main() {
     expect(viewModel.online, 12345);
   });
 
-  testWidgets('chat cap trims a chunk instead of every message', (tester) async {
+  testWidgets('chat cap trims a chunk instead of every message', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -1615,4 +1617,156 @@ void main() {
     expect(find.byType(PanelHandle), findsOneWidget);
     expect(find.text("面板内容"), findsOneWidget);
   });
+
+  testWidgets(
+    'live duration renders without clipping at 1.2x bold across layouts',
+    (tester) async {
+      const samples = [
+        "00:00:09",
+        "11:11:11",
+        "88:88:88",
+        "99:59:59",
+        "100:00:00",
+        "直播中",
+        "轮播",
+      ];
+
+      Widget buildScaledPage({
+        required Size size,
+        FakeLiveDisplayPlatform? displayPlatform,
+        required Key pageKey,
+      }) {
+        final fakeRepository = FakeLiveRoomRepository(site: site);
+        final playbackController = LivePlaybackController(
+          site: site,
+          roomId: room.roomId,
+          repository: fakeRepository,
+          createPlayer: false,
+        );
+        return testApp(
+          MediaQuery(
+            key: pageKey,
+            data: MediaQueryData(
+              size: size,
+              textScaler: const TextScaler.linear(1.2),
+              boldText: true,
+            ),
+            child: LiveRoomPage(
+              site: site,
+              room: room,
+              trackVisit: false,
+              repository: fakeRepository,
+              playback: playbackController,
+              displayPlatform: displayPlatform ?? FakeLiveDisplayPlatform(),
+              gesturePlatform: FakeLiveGesturePlatform(),
+              screenAwakePlatform: FakeLiveScreenAwakePlatform(),
+            ),
+          ),
+        );
+      }
+
+      Future<void> verifySamples(String layoutName) async {
+        final element = tester.element(find.byType(LiveVideoArea));
+        expect(MediaQuery.boldTextOf(element), isTrue);
+        expect(MediaQuery.textScalerOf(element).scale(16), closeTo(19.2, 0.01));
+        final viewModel = Provider.of<LiveRoomViewModel>(
+          element,
+          listen: false,
+        );
+        double? eightDigitWidth;
+        for (final sample in samples) {
+          viewModel.liveDurationNotifier.value = sample;
+          await tester.pump();
+          final durationFinder = find.byType(LiveDurationText);
+          expect(durationFinder, findsOneWidget);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: durationFinder,
+              matching: find.byType(RichText),
+            ),
+          );
+          expect(
+            paragraph.didExceedMaxLines,
+            isFalse,
+            reason: "$layoutName 下 $sample 不应溢出单行",
+          );
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
+            ),
+            reason: "$layoutName 下 $sample 宽度不足导致裁切",
+          );
+          expect(
+            paragraph.size.height,
+            greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicHeight(double.infinity) - 0.01,
+            ),
+            reason: "$layoutName 下 $sample 高度不足导致裁切",
+          );
+          if (sample.length == 8 && sample.contains(':')) {
+            final width = tester.getSize(durationFinder).width;
+            eightDigitWidth ??= width;
+            expect(
+              width,
+              closeTo(eightDigitWidth, 0.01),
+              reason: "$layoutName 下同位数时长 $sample 宽度应保持稳定",
+            );
+          }
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: "$layoutName 下 $sample 不应产生布局异常",
+          );
+        }
+      }
+
+      addTearDown(tester.view.reset);
+
+      // 1. 竖屏窄屏 (360x800) + 1.2x + boldText
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        buildScaledPage(
+          size: const Size(360, 800),
+          pageKey: const Key('scaled_portrait'),
+        ),
+      );
+      await tester.pump();
+      await verifySamples("竖屏窄屏");
+
+      // 2. 宽屏桌面 (1200x800) + 1.2x + boldText
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        buildScaledPage(
+          size: const Size(1200, 800),
+          displayPlatform: FakeLiveDisplayPlatform(
+            supportsWindowFullscreen: true,
+          ),
+          pageKey: const Key('scaled_wide'),
+        ),
+      );
+      await tester.pump();
+      await verifySamples("宽屏桌面");
+
+      // 3. 全屏 (900x600) + 1.2x + boldText
+      tester.view.physicalSize = const Size(900, 600);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        buildScaledPage(
+          size: const Size(900, 600),
+          displayPlatform: FakeLiveDisplayPlatform(
+            supportsWindowFullscreen: false,
+          ),
+          pageKey: const Key('scaled_fullscreen'),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await verifySamples("全屏");
+    },
+  );
 }
