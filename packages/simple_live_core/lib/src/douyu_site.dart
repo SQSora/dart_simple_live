@@ -251,6 +251,7 @@ class DouyuSite implements LiveSite {
       },
     );
     var crptext = json.decode(jsEncResult)["data"]["room$roomId"].toString();
+    final gameName = h5RoomInfo["data"]?["game_name"]?.toString().trim() ?? "";
 
     return LiveRoomDetail(
       cover: roomInfo["room_pic"].toString(),
@@ -267,6 +268,7 @@ class DouyuSite implements LiveSite {
       danmakuData: roomInfo["room_id"].toString(),
       data: DouyuSign.getSign(crptext, roomInfo["room_id"].toString()),
       url: "https://www.douyu.com/$roomId",
+      categoryName: gameName.isEmpty ? null : gameName,
       isRecord: _intValue(roomInfo["videoLoop"]) == 1,
       showTime: showTime,
     );

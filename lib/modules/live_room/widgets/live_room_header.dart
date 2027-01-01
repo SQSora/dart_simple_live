@@ -30,11 +30,7 @@ class LiveRoomHeader extends StatelessWidget {
         const SizedBox(width: 2),
         Text(
           label,
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.0,
-            color: labelColor,
-          ),
+          style: TextStyle(fontSize: 14, height: 1.0, color: labelColor),
         ),
       ],
     );
@@ -86,11 +82,7 @@ class LiveRoomHeader extends StatelessWidget {
               border: Border.all(color: colorScheme.outlineVariant),
             ),
             child: ClipOval(
-              child: CachedAvatar(
-                viewModel.userAvatar,
-                width: 38,
-                height: 38,
-              ),
+              child: CachedAvatar(viewModel.userAvatar, width: 38, height: 38),
             ),
           ),
           const SizedBox(width: 10),
@@ -110,9 +102,12 @@ class LiveRoomHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  viewModel.isReplay
-                      ? "${viewModel.site.name} · 轮播"
-                      : viewModel.site.name,
+                  [
+                    viewModel.site.shortName,
+                    if (viewModel.categoryName.isNotEmpty)
+                      viewModel.categoryName,
+                    if (viewModel.isReplay) "轮播",
+                  ].join(" · "),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -147,9 +142,7 @@ class LiveRoomHeader extends StatelessWidget {
               }
               AppToast.show(
                 context,
-                success
-                    ? (viewModel.followed ? "已关注" : "已取消关注")
-                    : "操作失败，请重试",
+                success ? (viewModel.followed ? "已关注" : "已取消关注") : "操作失败，请重试",
               );
             },
             style: FilledButton.styleFrom(

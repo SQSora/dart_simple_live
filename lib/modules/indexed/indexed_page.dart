@@ -154,8 +154,10 @@ class _IndexedPageState extends State<IndexedPage> {
         final isLandscape = orientation == Orientation.landscape;
         _isLandscape = isLandscape;
         final mediaQuery = MediaQuery.of(context);
+        // 横屏左侧由 NavigationRail 消耗异形屏左边距，页面不能再叠加一次；
+        // 竖屏底部补上底栏高度，避免内容被底栏遮挡。
         final pageMediaQuery = isLandscape
-            ? mediaQuery
+            ? mediaQuery.removePadding(removeLeft: true)
             : mediaQuery.copyWith(
                 padding: mediaQuery.padding.copyWith(
                   bottom: mediaQuery.padding.bottom + _bottomNavHeight,
@@ -193,33 +195,28 @@ class _IndexedPageState extends State<IndexedPage> {
                 ),
               ),
               Expanded(
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeBottom: false,
-                  removeLeft: isLandscape,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: isLandscape
-                            ? BorderSide(
-                                color: Colors.grey.withAlpha(50),
-                                width: 1,
-                              )
-                            : BorderSide.none,
-                      ),
+                child: Container(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: isLandscape
+                          ? BorderSide(
+                              color: Colors.grey.withAlpha(50),
+                              width: 1,
+                            )
+                          : BorderSide.none,
                     ),
-                    child: MediaQuery(
-                      data: pageMediaQuery,
-                      child: IndexedStack(
-                        index: selectedIndex,
-                        children: [
-                          for (final tab in tabs)
-                            KeyedSubtree(
-                              key: ValueKey(tab),
-                              child: _pages[tab] ?? const SizedBox.shrink(),
-                            ),
-                        ],
-                      ),
+                  ),
+                  child: MediaQuery(
+                    data: pageMediaQuery,
+                    child: IndexedStack(
+                      index: selectedIndex,
+                      children: [
+                        for (final tab in tabs)
+                          KeyedSubtree(
+                            key: ValueKey(tab),
+                            child: _pages[tab] ?? const SizedBox.shrink(),
+                          ),
+                      ],
                     ),
                   ),
                 ),

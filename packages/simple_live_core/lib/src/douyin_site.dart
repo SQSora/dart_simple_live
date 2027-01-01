@@ -304,6 +304,7 @@ class DouyinSite implements LiveSite {
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
+      categoryName: _categoryNameOf(room),
       introduction: owner["signature"].toString(),
       notice: "",
       danmakuData: DouyinDanmakuArgs(
@@ -367,6 +368,7 @@ class DouyinSite implements LiveSite {
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
+      categoryName: _categoryNameOf(roomData),
       introduction: owner?["signature"]?.toString() ?? "",
       notice: "",
       danmakuData: DouyinDanmakuArgs(
@@ -412,6 +414,7 @@ class DouyinSite implements LiveSite {
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
+      categoryName: _categoryNameOf(room),
       introduction: owner?["signature"]?.toString() ?? "",
       notice: "",
       danmakuData: DouyinDanmakuArgs(
@@ -423,6 +426,21 @@ class DouyinSite implements LiveSite {
       data: roomStatus ? room["stream_url"] : {},
       showTime: roomStatus ? _showTimeOf(room) : null,
     );
+  }
+
+  String? _categoryNameOf(dynamic room) {
+    if (room is! Map) {
+      return null;
+    }
+    final gameData = room["game_data"];
+    final gameTagInfo =
+        (gameData is Map ? gameData["game_tag_info"] : null) ??
+        room["game_tag_info"];
+    if (gameTagInfo is! Map) {
+      return null;
+    }
+    final name = gameTagInfo["game_tag_name"]?.toString().trim() ?? "";
+    return name.isEmpty ? null : name;
   }
 
   /// 读取用户的唯一ID

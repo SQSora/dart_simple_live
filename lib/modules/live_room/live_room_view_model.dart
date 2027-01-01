@@ -187,6 +187,7 @@ class LiveRoomViewModel extends ChangeNotifier
   String get liveUrl => _detail?.url ?? buildLiveRoomUrl(_site, _room.roomId);
   String get introduction => _detail?.introduction ?? "";
   String get notice => _detail?.notice ?? "";
+  String get categoryName => _detail?.categoryName ?? "";
   String get playUrl => playback.currentUrl ?? "";
   bool get playing => playback.playing;
   bool get notLive => playback.notLive;

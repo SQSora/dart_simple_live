@@ -121,6 +121,8 @@ class LiveRoomSwitchPanel extends StatelessWidget {
       indicatorSize: TabBarIndicatorSize.tab,
       labelPadding: EdgeInsets.zero,
       indicatorWeight: 1,
+      dividerColor: Colors.transparent,
+      dividerHeight: 0,
       tabs: [
         Tab(text: "关注列表"),
         Tab(text: "播放历史"),

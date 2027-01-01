@@ -373,6 +373,8 @@ class HuyaSite implements LiveSite {
         ? startTime.toString()
         : null;
 
+    final gameFullName = tLiveInfo["sGameFullName"]?.toString().trim() ?? "";
+
     return LiveRoomDetail(
       cover: tLiveInfo["sScreenshot"].toString(),
       online: tLiveInfo["lTotalCount"],
@@ -397,6 +399,7 @@ class HuyaSite implements LiveSite {
         subSid: subSid ?? 0,
       ),
       url: "https://www.huya.com/$roomId",
+      categoryName: gameFullName.isEmpty ? null : gameFullName,
       showTime: liveStatus == 2 ? showTime : null,
     );
   }

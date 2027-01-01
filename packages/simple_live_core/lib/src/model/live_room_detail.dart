@@ -39,6 +39,9 @@ class LiveRoomDetail {
   /// 是否录播
   final bool isRecord;
 
+  /// 分区名称，部分站点或房间取不到时为空。
+  final String? categoryName;
+
   /// 链接
   final String url;
 
@@ -69,6 +72,7 @@ class LiveRoomDetail {
     this.data,
     this.danmakuData,
     required this.url,
+    this.categoryName,
     this.isRecord = false,
     this.showTime,
   });
@@ -88,6 +92,7 @@ class LiveRoomDetail {
       "data": data.toString(),
       "danmakuData": danmakuData.toString(),
       "url": url,
+      "categoryName": categoryName,
       "isRecord": isRecord,
       "showTime": showTime,
     });

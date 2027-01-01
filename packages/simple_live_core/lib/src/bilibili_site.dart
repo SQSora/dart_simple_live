@@ -400,6 +400,11 @@ class BiliBiliSite implements LiveSite {
         ?.toString();
 
     final liveStatus = asT<int?>(roomInfo["room_info"]["live_status"]) ?? 0;
+    final areaName =
+        roomInfo["room_info"]["area_name"]?.toString().trim() ?? "";
+    final parentAreaName =
+        roomInfo["room_info"]["parent_area_name"]?.toString().trim() ?? "";
+    final categoryName = areaName.isNotEmpty ? areaName : parentAreaName;
 
     return LiveRoomDetail(
       roomId: realRoomId,
@@ -414,6 +419,7 @@ class BiliBiliSite implements LiveSite {
       introduction: roomInfo["room_info"]["description"].toString(),
       notice: "",
       danmakuData: danmakuData,
+      categoryName: categoryName.isEmpty ? null : categoryName,
       showTime: liveStartTime, // 将 liveStartTime 赋值给 showTime 字段
     );
   }

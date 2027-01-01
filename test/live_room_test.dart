@@ -1018,6 +1018,77 @@ void main() {
     expect(headerAvatar.url, avatar);
   });
 
+  testWidgets('header shows platform short name and category', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      buildLiveRoomPage(
+        repository: FakeLiveRoomRepository(
+          site: site,
+          detail: LiveRoomDetail(
+            roomId: "test_room",
+            title: "测试直播间",
+            cover: "",
+            userName: "测试主播",
+            userAvatar: "",
+            online: 12345,
+            status: true,
+            url: "https://live.bilibili.com/test_room",
+            categoryName: "单机游戏",
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byType(LiveRoomHeader),
+        matching: find.text("B站 · 单机游戏"),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('header keeps replay suffix after category', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      buildLiveRoomPage(
+        repository: FakeLiveRoomRepository(
+          site: site,
+          detail: LiveRoomDetail(
+            roomId: "test_room",
+            title: "测试直播间",
+            cover: "",
+            userName: "测试主播",
+            userAvatar: "",
+            online: 12345,
+            status: false,
+            isRecord: true,
+            url: "https://live.bilibili.com/test_room",
+            categoryName: "单机游戏",
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byType(LiveRoomHeader),
+        matching: find.text("B站 · 单机游戏 · 轮播"),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('live room page renders wide layout', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -1579,6 +1650,11 @@ void main() {
 
     expect(find.text("关注列表"), findsOneWidget);
     expect(find.text("播放历史"), findsOneWidget);
+    final panelTabBar = tester.widget<TabBar>(
+      find.ancestor(of: find.text("关注列表"), matching: find.byType(TabBar)).first,
+    );
+    expect(panelTabBar.dividerHeight, 0);
+    expect(panelTabBar.dividerColor, Colors.transparent);
     await tester.tap(find.text("关注测试主播").last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
