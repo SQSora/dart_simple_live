@@ -7,8 +7,34 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/modules/live_room/data/live_room_repository.dart';
+import 'package:simple_live_app/modules/live_room/playback/local_flv_proxy.dart';
 import 'package:simple_live_app/services/live_room_settings_store.dart';
 import 'package:simple_live_core/simple_live_core.dart';
+
+typedef FlvProxyFactory =
+    LocalFlvProxy Function({
+      required FlvUpstreamTarget initialTarget,
+      required FlvTargetResolver resolveNextTarget,
+      FlvTargetSwitchedCallback? onTargetSwitched,
+    });
+
+class _SilentRenewalSnapshot {
+  const _SilentRenewalSnapshot({
+    required this.detail,
+    required this.qualities,
+    required this.currentQuality,
+    required this.lines,
+    required this.currentLine,
+    required this.headers,
+  });
+
+  final LiveRoomDetail detail;
+  final List<LivePlayQuality> qualities;
+  final int currentQuality;
+  final List<String> lines;
+  final int currentLine;
+  final Map<String, String> headers;
+}
 
 /// 直播间播放状态与 media_kit 播放器生命周期。
 ///
@@ -22,6 +48,8 @@ class LivePlaybackController extends ChangeNotifier {
     bool createPlayer = true,
     Player? player,
     LiveRoomSettingsStore? settingsStore,
+    @visibleForTesting this._openMediaOverride,
+    @visibleForTesting this._flvProxyFactory,
   }) : _settingsStore = settingsStore ?? LiveRoomSettingsStore.instance,
        _player = player ?? (createPlayer ? Player() : null) {
     _roomId = roomId;
@@ -65,6 +93,10 @@ class LivePlaybackController extends ChangeNotifier {
 
   final LiveRoomSettingsStore _settingsStore;
   final Player? _player;
+  final Future<void> Function(String url, Map<String, String> headers)?
+  _openMediaOverride;
+  final FlvProxyFactory? _flvProxyFactory;
+  LocalFlvProxy? _flvProxy;
   VideoController? _videoController;
   LiveRoomDetail? _detail;
 
@@ -130,6 +162,43 @@ class LivePlaybackController extends ChangeNotifier {
   String? get error => _error;
   bool get hasVideo => _videoController != null;
 
+  @visibleForTesting
+  Uri? get seamlessProxyUrl => _flvProxy?.streamUri;
+
+  @visibleForTesting
+  bool get isUsingSeamlessProxy => _flvProxy != null;
+
+  @visibleForTesting
+  static bool shouldUseSeamlessFlvProxy({
+    required Site site,
+    required String url,
+    required bool isRecord,
+    required Duration? startPosition,
+  }) {
+    if (site.id != Constant.kDouyu || isRecord || startPosition != null) {
+      return false;
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.path.toLowerCase().endsWith('.flv')) {
+      return false;
+    }
+    return FlvUpstreamTarget.parseExpireSeconds(url) > 0;
+  }
+
+  String _applyForceHttps(String url) {
+    return _settingsStore.forceHttps
+        ? url.replaceAll("http://", "https://")
+        : url;
+  }
+
+  Future<void> _closeFlvProxy() async {
+    final proxy = _flvProxy;
+    _flvProxy = null;
+    if (proxy != null) {
+      await proxy.close();
+    }
+  }
+
   Future<void> _queuePlayer(Future<void> Function() action) {
     final next = _playerTask.catchError((_) {}).then((_) => action());
     _playerTask = next.catchError((_) {});
@@ -175,6 +244,7 @@ class LivePlaybackController extends ChangeNotifier {
     _opening = false;
     _handlingFailure = false;
     _cancelRefreshTimer();
+    unawaited(_closeFlvProxy());
     _stopPlayer();
     _notify();
   }
@@ -198,6 +268,7 @@ class LivePlaybackController extends ChangeNotifier {
     _isVertical = false;
     _opening = false;
     _cancelRefreshTimer();
+    unawaited(_closeFlvProxy());
 
     if (_notLive) {
       _loading = false;
@@ -247,6 +318,8 @@ class LivePlaybackController extends ChangeNotifier {
         _playing = false;
         _buffering = false;
         _lines = const [];
+        _cancelRefreshTimer();
+        unawaited(_closeFlvProxy());
         _stopPlayer();
         _notify();
         return;
@@ -339,30 +412,94 @@ class LivePlaybackController extends ChangeNotifier {
       return;
     }
 
-    final rawUrl = _lines[_currentLine.clamp(0, _lines.length - 1)];
-    final url = _settingsStore.forceHttps
-        ? rawUrl.replaceAll("http://", "https://")
-        : rawUrl;
+    _cancelRefreshTimer();
+    await _closeFlvProxy();
+    if (!_isCurrent(generation)) {
+      return;
+    }
+
+    final lineIndex = _currentLine.clamp(0, _lines.length - 1);
+    final url = _applyForceHttps(_lines[lineIndex]);
+    final fallbackUrls = <String>[
+      for (var i = 0; i < _lines.length; i++)
+        if (i != lineIndex) _applyForceHttps(_lines[i]),
+    ];
+
     _opening = true;
     _buffering = true;
     _notify();
 
+    var usingSeamlessProxy = false;
     try {
       final player = _player;
-      if (player != null) {
-        await _queuePlayer(() async {
-          if (!_isCurrent(generation)) {
-            return;
+      final openMediaOverride = _openMediaOverride;
+      if (player != null || openMediaOverride != null) {
+        var openUrl = url;
+        var openHeaders = _headers;
+
+        final useProxy = shouldUseSeamlessFlvProxy(
+          site: site,
+          url: url,
+          isRecord: _detail?.isRecord ?? false,
+          startPosition: _startPosition,
+        );
+        if (useProxy) {
+          final expireSeconds = FlvUpstreamTarget.parseExpireSeconds(url);
+          final initialTarget = FlvUpstreamTarget(
+            url: url,
+            headers: _headers,
+            expireSeconds: expireSeconds,
+            fallbackUrls: fallbackUrls,
+          );
+          final factory = _flvProxyFactory;
+          final proxy = factory != null
+              ? factory(
+                  initialTarget: initialTarget,
+                  resolveNextTarget: () => _resolveSilentRenewal(generation),
+                  onTargetSwitched: (target) =>
+                      _onSilentTargetSwitched(generation, target),
+                )
+              : LocalFlvProxy(
+                  initialTarget: initialTarget,
+                  resolveNextTarget: () => _resolveSilentRenewal(generation),
+                  onTargetSwitched: (target) =>
+                      _onSilentTargetSwitched(generation, target),
+                );
+          try {
+            final proxyUri = await proxy.start();
+            if (!_isCurrent(generation)) {
+              await proxy.close();
+              return;
+            }
+            _flvProxy = proxy;
+            openUrl = proxyUri.toString();
+            openHeaders = const {};
+            usingSeamlessProxy = true;
+          } catch (_) {
+            await proxy.close();
           }
-          await player.open(Media(url, httpHeaders: _headers), play: true);
-          if (!_isCurrent(generation)) {
-            return;
-          }
-          final startPosition = _startPosition;
-          if (startPosition != null && startPosition > Duration.zero) {
-            await _seekToPosition(player, startPosition, generation);
-          }
-        });
+        }
+
+        if (openMediaOverride != null) {
+          await openMediaOverride(openUrl, openHeaders);
+        } else if (player != null) {
+          await _queuePlayer(() async {
+            if (!_isCurrent(generation)) {
+              return;
+            }
+            await player.open(
+              Media(openUrl, httpHeaders: openHeaders),
+              play: true,
+            );
+            if (!_isCurrent(generation)) {
+              return;
+            }
+            final startPosition = _startPosition;
+            if (startPosition != null && startPosition > Duration.zero) {
+              await _seekToPosition(player, startPosition, generation);
+            }
+          });
+        }
       }
       if (!_isCurrent(generation)) {
         return;
@@ -371,8 +508,13 @@ class LivePlaybackController extends ChangeNotifier {
       _loading = false;
       _error = null;
       _urlIssuedAt = DateTime.now();
-      _scheduleRefresh();
+      if (!usingSeamlessProxy) {
+        _scheduleRefresh();
+      }
     } catch (e) {
+      if (usingSeamlessProxy) {
+        await _closeFlvProxy();
+      }
       if (_isCurrent(generation)) {
         _error = _describeError(e);
         _loading = false;
@@ -385,6 +527,108 @@ class LivePlaybackController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  Future<FlvUpstreamTarget?> _resolveSilentRenewal(int generation) async {
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    final detail = await repository.getRoomDetail(_roomId);
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    if (!(detail.status || detail.isRecord)) {
+      _detail = detail;
+      _roomId = detail.roomId;
+      _notLive = true;
+      _loading = false;
+      _playing = false;
+      _buffering = false;
+      _lines = const [];
+      _cancelRefreshTimer();
+      unawaited(_closeFlvProxy());
+      _stopPlayer();
+      _notify();
+      return null;
+    }
+
+    final qualities = await repository.getPlayQualities(detail);
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    if (qualities.isEmpty) {
+      throw StateError("无法读取播放清晰度");
+    }
+
+    final currentQualityName =
+        _qualities.isNotEmpty &&
+            _currentQuality >= 0 &&
+            _currentQuality < _qualities.length
+        ? _qualities[_currentQuality].quality
+        : null;
+    var matchedIndex = currentQualityName == null
+        ? -1
+        : qualities.indexWhere((q) => q.quality == currentQualityName);
+    if (matchedIndex < 0) {
+      matchedIndex = _currentQuality.clamp(0, qualities.length - 1);
+    }
+
+    final playUrl = await repository.getPlayUrls(
+      detail,
+      qualities[matchedIndex],
+    );
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    if (playUrl.urls.isEmpty) {
+      throw StateError("无法读取播放地址");
+    }
+
+    final appliedIndex =
+        _appliedQualityIndexIn(qualities, playUrl.appliedQualityData) ??
+        matchedIndex;
+    final lines = List<String>.unmodifiable(playUrl.urls);
+    final headers = _buildHeaders(playUrl.headers);
+    final lineIndex = _currentLine.clamp(0, lines.length - 1);
+    final selectedUrl = _applyForceHttps(lines[lineIndex]);
+    final fallbackUrls = <String>[
+      for (var i = 0; i < lines.length; i++)
+        if (i != lineIndex) _applyForceHttps(lines[i]),
+    ];
+
+    return FlvUpstreamTarget(
+      url: selectedUrl,
+      headers: headers,
+      expireSeconds: FlvUpstreamTarget.parseExpireSeconds(selectedUrl),
+      fallbackUrls: fallbackUrls,
+      metadata: _SilentRenewalSnapshot(
+        detail: detail,
+        qualities: List<LivePlayQuality>.unmodifiable(qualities),
+        currentQuality: appliedIndex,
+        lines: lines,
+        currentLine: lineIndex,
+        headers: headers,
+      ),
+    );
+  }
+
+  void _onSilentTargetSwitched(int generation, FlvUpstreamTarget target) {
+    if (!_isCurrent(generation)) {
+      return;
+    }
+    final snapshot = target.metadata;
+    if (snapshot is _SilentRenewalSnapshot) {
+      _detail = snapshot.detail;
+      _roomId = snapshot.detail.roomId;
+      _qualities = snapshot.qualities;
+      _currentQuality = snapshot.currentQuality;
+      _lines = snapshot.lines;
+      _currentLine = snapshot.currentLine;
+      _headers = snapshot.headers;
+    }
+    _urlIssuedAt = DateTime.now();
+    _retryCount = 0;
+    _notify();
   }
 
   Future<void> _seekToPosition(
@@ -662,11 +906,18 @@ class LivePlaybackController extends ChangeNotifier {
   }
 
   int? _appliedQualityIndex(dynamic appliedQualityData) {
-    if (appliedQualityData == null || _qualities.isEmpty) {
+    return _appliedQualityIndexIn(_qualities, appliedQualityData);
+  }
+
+  int? _appliedQualityIndexIn(
+    List<LivePlayQuality> qualities,
+    dynamic appliedQualityData,
+  ) {
+    if (appliedQualityData == null || qualities.isEmpty) {
       return null;
     }
     final applied = appliedQualityData.toString();
-    final index = _qualities.indexWhere(
+    final index = qualities.indexWhere(
       (quality) => quality.data.toString() == applied,
     );
     return index < 0 ? null : index;
@@ -734,6 +985,7 @@ class LivePlaybackController extends ChangeNotifier {
     _disposed = true;
     _generation += 1;
     _cancelRefreshTimer();
+    unawaited(_closeFlvProxy());
     unawaited(_playingSubscription?.cancel());
     unawaited(_bufferingSubscription?.cancel());
     unawaited(_errorSubscription?.cancel());
