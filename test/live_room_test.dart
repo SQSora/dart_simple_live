@@ -1116,6 +1116,16 @@ void main() {
     final panelBefore = tester.widget<SizedBox>(panelFinder);
     expect(panelBefore.width, 300);
 
+    final resizeHandle = find.byKey(const Key("live_room_side_resize_handle"));
+    final handleContainer = tester.widget<Container>(
+      find.descendant(of: resizeHandle, matching: find.byType(Container)).first,
+    );
+    expect(handleContainer.color, Colors.transparent);
+    final handleIndicator = tester.widget<AnimatedOpacity>(
+      find.descendant(of: resizeHandle, matching: find.byType(AnimatedOpacity)),
+    );
+    expect(handleIndicator.opacity, 0);
+
     final fireCenter = tester.getCenter(
       find.byIcon(Icons.local_fire_department),
     );
@@ -1128,6 +1138,44 @@ void main() {
       lessThanOrEqualTo(1.0),
     );
     expect((fireCenter.dy - infoIconCenter.dy).abs(), lessThanOrEqualTo(1.0));
+  });
+
+  testWidgets('desktop resize handle shows its indicator on hover', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    try {
+      await tester.pumpWidget(buildLiveRoomPage());
+      await tester.pump();
+
+      final resizeHandle = find.byKey(
+        const Key("live_room_side_resize_handle"),
+      );
+      AnimatedOpacity indicator() => tester.widget<AnimatedOpacity>(
+        find.descendant(
+          of: resizeHandle,
+          matching: find.byType(AnimatedOpacity),
+        ),
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(1, 1));
+      await mouse.moveTo(tester.getCenter(resizeHandle));
+      await tester.pumpAndSettle();
+      expect(indicator().opacity, 1);
+
+      await mouse.moveTo(const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(indicator().opacity, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('chat bubble opens the shared message panel', (tester) async {

@@ -297,6 +297,8 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
   bool _miniExitPending = false;
   String? _miniSignature;
   double _sidePanelWidth = _defaultSidePanelWidth;
+  bool _resizeHandleHovered = false;
+  bool _resizeHandleDragging = false;
   LiveRoomDisplayMode _displayMode = LiveRoomDisplayMode.inline;
   LiveRoomDisplayMode _modeBeforeSystemFullscreen = LiveRoomDisplayMode.inline;
   LiveFullscreenOrientation? _fullscreenOrientation;
@@ -590,15 +592,40 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
     }
   }
 
+  bool get _showResizeHandleIndicator =>
+      isDesktopMiniWindowTarget &&
+      (_resizeHandleHovered || _resizeHandleDragging);
+
+  void _setResizeHandleHovered(bool value) {
+    if (!isDesktopMiniWindowTarget || _resizeHandleHovered == value) {
+      return;
+    }
+    setState(() {
+      _resizeHandleHovered = value;
+    });
+  }
+
+  void _setResizeHandleDragging(bool value) {
+    if (!isDesktopMiniWindowTarget || _resizeHandleDragging == value) {
+      return;
+    }
+    setState(() {
+      _resizeHandleDragging = value;
+    });
+  }
+
   Widget _buildSidePanelResizeHandle(double maxWidth) {
     final colorScheme = Theme.of(context).colorScheme;
     return MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
+      onEnter: (_) => _setResizeHandleHovered(true),
+      onExit: (_) => _setResizeHandleHovered(false),
       child: Tooltip(
         message: "拖动调整右侧宽度，双击恢复默认",
         child: GestureDetector(
           key: const Key("live_room_side_resize_handle"),
           behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => _setResizeHandleDragging(true),
           onHorizontalDragUpdate: (details) {
             final next = (_sidePanelWidth - details.delta.dx)
                 .clamp(_minSidePanelWidth, maxWidth)
@@ -610,8 +637,14 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
               _sidePanelWidth = next;
             });
           },
-          onHorizontalDragEnd: (_) => _saveSidePanelWidth(),
-          onHorizontalDragCancel: _saveSidePanelWidth,
+          onHorizontalDragEnd: (_) {
+            _setResizeHandleDragging(false);
+            _saveSidePanelWidth();
+          },
+          onHorizontalDragCancel: () {
+            _setResizeHandleDragging(false);
+            _saveSidePanelWidth();
+          },
           onDoubleTap: () {
             setState(() {
               _sidePanelWidth = _defaultSidePanelWidth;
@@ -620,12 +653,16 @@ class _LiveRoomPageBodyState extends State<_LiveRoomPageBody>
           },
           child: Container(
             width: 8,
-            color: colorScheme.surface,
+            color: Colors.transparent,
             alignment: Alignment.center,
-            child: Container(
-              width: 1,
-              height: 36,
-              color: colorScheme.outlineVariant,
+            child: AnimatedOpacity(
+              opacity: _showResizeHandleIndicator ? 1 : 0,
+              duration: const Duration(milliseconds: 120),
+              child: Container(
+                width: 1,
+                height: 36,
+                color: colorScheme.outlineVariant,
+              ),
             ),
           ),
         ),
